@@ -1,8 +1,31 @@
     // ========== PWA 配置 ==========
+    // 紧急通道：在地址后面加 ?fresh=1 打开，会注销 Service Worker、清空全部缓存后重载。
+    // 用来解决"更新被旧缓存卡死、怎么重开都是旧版本"的情况（数据在 localStorage/IndexedDB，
+    // 不会因为清缓存而丢失，但为稳妥仍建议先导出一份备份）。
+    if (/[?&]fresh=1(&|$)/.test(location.search)) {
+      (async () => {
+        try {
+          if ('serviceWorker' in navigator) {
+            const regs = await navigator.serviceWorker.getRegistrations();
+            await Promise.all(regs.map(r => r.unregister()));
+          }
+          if (window.caches) {
+            const keys = await caches.keys();
+            await Promise.all(keys.map(k => caches.delete(k)));
+          }
+        } catch (e) { console.log('清除缓存失败:', e); }
+        const url = new URL(location.href);
+        url.searchParams.delete('fresh');
+        url.searchParams.set('fresh-done', '1');
+        location.replace(url.toString());
+      })();
+    }
     if ('serviceWorker' in navigator) {
         let refreshing = false;
         navigator.serviceWorker.addEventListener('controllerchange', () => {
           if (refreshing) return;
+          // 正在填表单时直接 reload 会把输入清空，改为显示"发现新版本"提示条
+          if (getVisibleOverlay()) { showUpdateToast(); return; }
           refreshing = true;
           location.reload();
         });
@@ -27,17 +50,19 @@
       const wrap = document.getElementById('starDustWrap');
       if (!wrap) return;
       wrap.innerHTML = '';
-      const count = window.innerWidth < 600 ? 10 : 18;
+      // 原来手机只有 10 颗、直径 1.5–3.7px，飞起来几乎看不见，这里提高到能看见但不闹的密度
+      const compact = window.innerWidth < 600;
+      const count = compact ? 24 : 36;
       for (let i = 0; i < count; i++) {
         const star = document.createElement('span');
         star.className = 'bg-particle';
         star.style.setProperty('--x', (Math.random() * 100).toFixed(2) + '%');
         star.style.setProperty('--y', (Math.random() * 100).toFixed(2) + '%');
-        star.style.setProperty('--size', (1.5 + Math.random() * 2.2).toFixed(2) + 'px');
+        star.style.setProperty('--size', (1.8 + Math.random() * 3.0).toFixed(2) + 'px');
         star.style.setProperty('--color', STARDUST_COLORS[i % STARDUST_COLORS.length]);
-        star.style.setProperty('--dx', (Math.random() * 28 - 14).toFixed(1) + 'px');
-        star.style.setProperty('--dy', (Math.random() * 18 - 9).toFixed(1) + 'px');
-        star.style.setProperty('--drift-duration', (8 + Math.random() * 8).toFixed(1) + 's');
+        star.style.setProperty('--dx', (Math.random() * 34 - 17).toFixed(1) + 'px');
+        star.style.setProperty('--dy', (Math.random() * 24 - 12).toFixed(1) + 'px');
+        star.style.setProperty('--drift-duration', (7 + Math.random() * 7).toFixed(1) + 's');
         star.style.setProperty('--twinkle-duration', (2 + Math.random() * 3).toFixed(1) + 's');
         star.style.setProperty('--twinkle-delay', (Math.random() * 4).toFixed(2) + 's');
         wrap.appendChild(star);
@@ -51,8 +76,8 @@
 
     const LS_KEY = 'myCheckinApp_v10';
     // 单一版本号来源：诊断信息、备份 payload、sw.js 的 CACHE_NAME 都应对齐这里
-    const APP_VERSION = 'v110';
-    const CURRENT_SCHEMA_VERSION = 1;
+    const APP_VERSION = 'v124';
+    const CURRENT_SCHEMA_VERSION = 3;
     // 存储安全状态。必须在 `let data = loadData();` 之前初始化：
     // loadData / saveData / validateAndRepairData 都会用到它们，放在后面会踩暂时性死区（TDZ）直接报错。
     let storageHealthy = true;
@@ -75,8 +100,14 @@
     // v8：矿物质汇总增加"来源明细 + 超出多少"；含锌三项显式标注错开安排
     // v9：#5 与 #10 改为隔天轮换（每天元素锌降到 26mg 或 11mg，都在 40mg 以内）；
     //     #19 NOW 锌 50mg 单粒即超上限，移出每日清单（记录保留，可一键恢复）
-    // v10：改为"#10 每天 + #5 隔天"——吃到 #5 的那天锌 37mg，其余天 11mg，都 ≤40mg
-    const SUPPLEMENT_LIST_VERSION = 11;
+    // v11：（预留）
+    // v12：错开时段——#11 精氨酸→睡前、#18 阿育吠陀→下午、#20 X5→午餐后，
+    //     避免与 #17 他达拉非（早）及彼此的药理作用叠加；SUPPLEMENT_RESLOT_IDS 强制覆盖旧时段
+    // v13：全部在服项写入具体钟点（8:00 他达拉非 / 8:30 早餐组 / 12:00 X5 / 12:30 睾酮促进剂 /
+    //     15:00 阿育吠陀 / 19:00 护肝 / 19:30 晚餐组 / 21:00 锌镁 / 21:30 精氨酸）
+    // v14：锌总量收口——#10 改为隔天（B 日），与 #5 的奇数日错开，任何一天的元素锌都不超过 26mg；
+    //     #20 X5 统一到午餐后 12:30；其余钟点沿用 v13
+    const SUPPLEMENT_LIST_VERSION = 14;
     // 身体记录里"测量值"字段名。必须在这里声明：bodyRecordHasData() 会在启动时
     // （validateAndRepairData）被调用，若此常量声明在 `let data = loadData();` 之后
     // 就会踩暂时性死区，导致整个应用启动报错。
@@ -84,6 +115,9 @@
     // 处方药类项目的 id（不要再依赖 "id >= 16" 这种范围判断，
     // 否则以后往清单里加普通补剂会被误当成处方药）
     const MED_SUPPLEMENT_IDS = [16, 17, 18];
+    // v12 起被强制错开时段的项目：老用户的 timeSlot 会被迁移逻辑覆盖成新时段，
+    // 防止旧存档里残留的"早晨/午餐"时段让相互作用错开方案失效
+    const SUPPLEMENT_RESLOT_IDS = [11, 18, 20];
     // 本次启动是否做过了补剂清单迁移（用于静默保存，不触发"数据异常"告警）
     let supplementsMigrated = false;
 
@@ -118,12 +152,15 @@
     }
 
     async function dbSet(db, key, value) {
+      // 必须等事务 oncomplete 才算写成功：只看 put 请求的 onsuccess 的话，
+      // 事务后面回滚了也会被当成写成功，是"看起来存了其实没存"的经典来源。
       return new Promise((resolve, reject) => {
-        const tx = db.transaction(STORE_NAME, 'readwrite');
-        const store = tx.objectStore(STORE_NAME);
-        const req = store.put(value, key);
-        req.onsuccess = () => resolve();
-        req.onerror = () => reject(req.error);
+        let tx;
+        try { tx = db.transaction(STORE_NAME, 'readwrite'); } catch (e) { reject(e); return; }
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error || new Error('IndexedDB 事务失败'));
+        tx.onabort = () => reject(tx.error || new Error('IndexedDB 事务被中断'));
+        try { tx.objectStore(STORE_NAME).put(value, key); } catch (e) { reject(e); }
       });
     }
 
@@ -137,56 +174,96 @@
       });
     }
 
-    // 加载优先顺序：IndexedDB → localStorage → initData
+    // 两处副本的"谁更新"判定：
+    // 每次保存都会在数据上打一个 _rev 时间戳；老数据没有时间戳时退回"序列化后更长的那份"。
+    function dataRev(obj) {
+      if (!obj || typeof obj !== 'object') return 0;
+      const r = Number(obj._rev);
+      return Number.isFinite(r) && r > 0 ? r : 0;
+    }
+
+    function pickNewerCopy(a, b) {
+      const hasA = !!(a && a.modules);
+      const hasB = !!(b && b.modules);
+      if (!hasA) return hasB ? b : null;
+      if (!hasB) return a;
+      const ra = dataRev(a), rb = dataRev(b);
+      if (ra !== rb) return ra > rb ? a : b;
+      try { return JSON.stringify(a).length >= JSON.stringify(b).length ? a : b; } catch (e) { return a; }
+    }
+
+    // 加载顺序：IndexedDB 与 localStorage 都读出来，取较新的那份
+    // （以前是"IndexedDB 有数据就无条件覆盖内存"，点完打卡立刻切后台/被杀进程时，
+    //  IndexedDB 还没提交，下次打开就用旧数据把新的盖掉了）
     async function initStorage() {
+      let idbSaved = null;
       try {
         const db = await initIndexedDB();
-        let saved = await dbGet(db, 'data');
-        if (saved && saved.modules) {
-          console.log('[Storage] 从 IndexedDB 加载数据');
-          idbReady = true;
-          return saved;
-        }
-        // IndexedDB 为空，尝试从 localStorage 迁移
-        let raw = null;
-        try { raw = localStorage.getItem(LS_KEY); } catch (e) { raw = null; }
-        if (raw) {
-          try {
-            saved = JSON.parse(raw);
-            if (saved && saved.modules) {
-              console.log('[Storage] 从 localStorage 迁移到 IndexedDB');
-              await dbSet(db, 'data', saved);
-              idbReady = true;
-              return saved;
-            }
-          } catch (e) {
-            console.log('[Storage] localStorage 数据解析失败:', e);
-          }
-        }
         idbReady = true;
-        return null; // 首次使用
+        idbSaved = await dbGet(db, 'data');
       } catch (e) {
-        console.log('[Storage] IndexedDB 不可用，回退到 localStorage:', e);
         idbReady = false;
+        console.log('[Storage] IndexedDB 不可用，回退到 localStorage:', e);
+      }
+
+      let lsSaved = null;
+      try {
+        const raw = localStorage.getItem(LS_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && parsed.modules) lsSaved = parsed;
+        }
+      } catch (e) {
+        console.log('[Storage] localStorage 副本不可用:', e);
+      }
+
+      const newer = pickNewerCopy(idbSaved, lsSaved);
+      if (!newer) {
+        console.log('[Storage] 两处都没有历史数据，使用初始数据');
         return null;
       }
+      console.log('[Storage] 采用较新的副本:', newer === idbSaved ? 'IndexedDB' : 'localStorage', '(_rev=' + dataRev(newer) + ')');
+      return newer;
     }
 
     async function persistData(payload) {
-      // 1. 始终写 localStorage（同步，保底）
+      // 数据损坏时本会话一律不写回。saveData 里已有同样的保护，但启动同步是直接调
+      // persistData 的，绕过了 saveData，所以这道闸必须放在这里。
+      if (!storageHealthy) {
+        console.log('persistData: 存储状态异常，跳过写入以保护原始数据');
+        return;
+      }
+      // 每次保存打一个时间戳，启动时用它判断哪份副本更新
+      const rev = Date.now();
+      if (payload && typeof payload === 'object') payload._rev = rev;
+
+      // 1. localStorage（同步，保底）
+      let lsOk = true, lsErr = null;
       try {
         localStorage.setItem(LS_KEY, JSON.stringify(payload));
       } catch (e) {
+        lsOk = false; lsErr = e;
         console.log('localStorage 写入失败:', e);
       }
-      // 2. 如果 IndexedDB 可用，异步写入
+
+      // 2. IndexedDB（可用时）
+      let idbOk = !idbReady;
       if (idbReady) {
         try {
           const db = await initIndexedDB();
           await dbSet(db, 'data', payload);
+          idbOk = true;
         } catch (e) {
+          idbOk = false;
           console.log('IndexedDB 写入失败:', e);
         }
+      }
+
+      // 两个副本都失败才算真的失败 —— saveData 里的配额提示才有机会执行（以前这里永远不 reject，那段是死代码）
+      if (!lsOk && !idbOk) throw lsErr || new Error('两个存储副本都写入失败');
+      // 只有 localStorage 失败但 IndexedDB 成功：数据没丢，但主存储不可靠，提示一次
+      if (!lsOk && idbOk) {
+        warnStorageOnce('⚠️ 主存储写入失败，本次改动已写入备用存储（IndexedDB）。\n\n建议到「工具菜单 → 备份」导出一份。');
       }
     }
 
@@ -277,7 +354,18 @@
       const on = !getBgMotionEnabled();
       localStorage.setItem(LS_KEY + '_motion', on ? 'on' : 'off');
       applyBgMotion();
+      refreshBgMotionLabel();
       showAchievementToast(on ? '背景动态已开启' : '背景动态已关闭');
+    }
+
+    // 菜单里那个「背景动态」原来是个没有任何状态提示的开关，点一下静默切换，
+    // 关掉后 .bg-mesh / .bg-particles / .bg-swirl 全被 display:none 隐藏，
+    // 看上去就只剩一层很淡的静态渐变 —— 很像"特效坏了"。这里把状态显示出来。
+    function refreshBgMotionLabel() {
+      const el = document.getElementById('bgMotionLabel');
+      if (!el) return;
+      el.textContent = getBgMotionEnabled() ? '背景动态 · 已开' : '背景动态 · 已关';
+      el.style.color = getBgMotionEnabled() ? '' : 'var(--text2)';
     }
 
     const MODULE_CONFIG = {
@@ -337,12 +425,12 @@
     let data = loadData();
     validateAndRepairData();
 
-    // ========== IndexedDB 启动同步 ==========
-    // 优先使用 IndexedDB 数据（如果存在且更新），否则保持 localStorage 数据
-    initStorage().then(async (idbData) => {
-      if (idbData && idbData.modules) {
-        // 用 IndexedDB 数据覆盖（它更可能是从支持 IDB 的环境写入的）
-        data = idbData;
+    // ========== 启动时两处副本对齐 ==========
+    // initStorage 已经把 IndexedDB 和 localStorage 都读出来、挑出较新的那份；
+    // 这里只负责"采用它 + 补齐迁移 + 把较新的那份写回两处"。
+    initStorage().then(async (picked) => {
+      if (picked && picked.modules) {
+        data = picked;
         // 重新跑迁移和校验
         const fromVersion = typeof data.schemaVersion === 'number' ? data.schemaVersion : 0;
         runMigrations(data, fromVersion, CURRENT_SCHEMA_VERSION);
@@ -351,12 +439,12 @@
         renderModule(activeModule);
         updateTotalStats();
         renderNav();
-        console.log('[Storage] IndexedDB 数据已同步到内存');
+        console.log('[Storage] 较新副本已同步到内存 (_rev=' + dataRev(data) + ')');
       }
-      // 启动后把当前数据写回 IndexedDB（确保双写一致）
+      // 启动后把当前数据写回两处（确保双写一致，并给两份都打上时间戳）
       await persistData(data);
     }).catch(e => {
-      console.log('[Storage] IndexedDB 同步失败:', e);
+      console.log('[Storage] 启动同步失败:', e);
     });
 
     // 注意：这里必须是 let。以前是 const，只在启动时算一次；手机 PWA 常驻后台跨过午夜后，
@@ -408,6 +496,7 @@
     let shoppingEditId = null;
     let shoppingPracticality = 3;
     let shoppingHappiness = 4;
+    let financeTxExpanded = false;   // 财务交易列表是否展开全部（超过 20 笔时可点）
     let qaData = null;
     let qaLoading = false;
     let qaFilter = '全部';
@@ -453,11 +542,32 @@
     });
     // 跨天 / 回到前台的处理：修掉"打卡记到昨天"的问题
     document.addEventListener('visibilitychange', () => {
-      if (!document.hidden) { refreshTodayIfChanged(); updateNetworkStatus(); }
+      if (!document.hidden) { refreshTodayIfChanged(); updateNetworkStatus(); checkForUpdate(false); }
     });
-    window.addEventListener('pageshow', () => refreshTodayIfChanged());
-    window.addEventListener('focus', () => refreshTodayIfChanged());
+    window.addEventListener('pageshow', () => { refreshTodayIfChanged(); checkForUpdate(false); });
+    window.addEventListener('focus', () => { refreshTodayIfChanged(); checkForUpdate(false); });
     setInterval(refreshTodayIfChanged, 60000);
+
+    // 回到前台时顺手查一次新版本（原来只在页面加载时查一次，
+    // 手机上 PWA 常驻后台、不重新加载页面，就一直收不到更新）
+    let lastSwUpdateCheck = 0;
+    function checkForUpdate(force) {
+      if (!('serviceWorker' in navigator)) return;
+      const now = Date.now();
+      if (!force && now - lastSwUpdateCheck < 5 * 60 * 1000) return;   // 5 分钟内不重复查
+      lastSwUpdateCheck = now;
+      Promise.resolve()
+        .then(() => navigator.serviceWorker.getRegistration())
+        .then(reg => {
+          if (!reg) return;
+          reg.update().catch(() => {});
+          if (reg.waiting && navigator.serviceWorker.controller) {
+            if (force) reg.waiting.postMessage({ action: 'skipWaiting' });
+            else showUpdateToast();
+          }
+        })
+        .catch(() => {});
+    }
 
     function updateNetworkStatus() {
       const el = document.getElementById('netStatus');
@@ -595,27 +705,27 @@
 
     function createDefaultSupplementItems() {
       return [
-        { id: 1, name: 'Healthy Care CoQ10 300mg', icon: '❤️', dosage: '1粒（300mg）', time: '随餐（每日1粒）', timeSlot: 'morning', taken: false, stock: null, stockTotal: null, stockUnit: '粒', lowStockThreshold: 10, tags: ['含大豆'], note: 'Healthy Care Australia · Ultra Strength Coenzyme Q10。每粒 Ubidecarenone（辅酶Q10）300mg，规格 60粒。厂家建议：成人每日1粒，随餐服用。脂溶性，随餐（含脂肪）吸收更佳；避免晚上服用以免影响睡眠。', warning: '【标签提示】正在接受抗凝治疗者需先咨询医生。含大豆成分，过敏者注意。' },
+        { id: 1, name: 'Healthy Care CoQ10 300mg', icon: '❤️', dosage: '1粒（300mg）', time: '早餐后（8:30）', timeSlot: 'morning', taken: false, stock: null, stockTotal: null, stockUnit: '粒', lowStockThreshold: 10, tags: ['含大豆'], note: 'Healthy Care Australia · Ultra Strength Coenzyme Q10。每粒 Ubidecarenone（辅酶Q10）300mg，规格 60粒。厂家建议：成人每日1粒，随餐服用。脂溶性，随餐（含脂肪）吸收更佳；避免晚上服用以免影响睡眠。', warning: '【标签提示】正在接受抗凝治疗者需先咨询医生。含大豆成分，过敏者注意。' },
         { id: 2, name: '水解增肌粉', icon: '💪', dosage: '1勺', time: '运动后30分钟内', timeSlot: 'workout', taken: false, active: false, stock: null, stockTotal: null, stockUnit: '克', lowStockThreshold: 10, note: '运动后30分钟内服用；无训练日改为早餐后，与其他产品错开时间。', warning: '过量增加肾脏负担' },
         { id: 3, name: '冻干甜菜根粉', icon: '🍠', dosage: '5-10g', time: '早晨空腹', timeSlot: 'morning', taken: false, active: false, stock: null, stockTotal: null, stockUnit: '克', lowStockThreshold: 10, note: '富含硝酸盐，运动前1-2小时服用可提升耐力。', warning: '过量可能导致胃肠不适、尿液变红(正常现象)' },
-        { id: 4, name: 'MegLifeExten 活力精华加强版', icon: '🎯', dosage: '2粒（每日）', time: '随餐（建议晚餐后）', timeSlot: 'evening', taken: false, stock: null, stockTotal: null, stockUnit: '粒', lowStockThreshold: 10, tags: ['仅限男性'], note: 'MegLifeExten · VITALITY ESSENCE ULTRA（活力精华加强版）。每份2粒含：番茄红素 80mg、牛磺酸 1000mg、锯棕榈提取物 200mg(10:1)、南瓜籽提取物 120mg(20:1)、淫羊藿提取物 60mg(10:1)、当归提取物 30mg(10:1)。规格 60粒/瓶（按每日2粒约30天）。标签注明无糖、纯素友好。番茄红素为脂溶性，随晚餐（油脂最丰富的一餐）吸收更佳。', warning: '【标签说明】标签仅注明"不可替代药物"、请勿超过每日用量。成分含锯棕榈（可能影响凝血、干扰前列腺相关检查）与淫羊藿，正在服药或做检查前建议先告知医生。' },
-        { id: 5, name: 'VORSE 吡啶甲酸锌+甘氨酸镁', icon: '⚡', dosage: '1片（隔天1片）', time: '晚间 · 隔天服用', timeSlot: 'evening', taken: false, stock: null, stockTotal: null, stockUnit: '片', lowStockThreshold: 10, zincMg: 26, magnesiumMg: 118, cycleEnabled: true, cycleTakeDays: 1, cycleStopDays: 1, cycleStart: '2026-01-01', tags: ['隔天服用'], note: 'VORSE Zinc Picolinate。每片：吡啶甲酸锌 125mg（≈元素锌 26mg）、甘氨酸镁 834mg（≈元素镁 118mg），片重1700mg。规格 30片/瓶。批号 E260530，有效期至 2029-05-27，香港制造。为把每天的元素锌控制在 40mg 以内，本项**隔天**服用（#10 每天吃）：吃到本项的那天锌合计 26+11=37mg，未到 40mg；只吃 #10 的那天是 11mg。卡片上会显示今天该吃还是停服。', warning: '【标签提示】锌的每日可耐受最高摄入量约 40mg 元素锌，切勿超量；长期过量补锌可能导致铜缺乏。建议随餐服用。' },
-        { id: 6, name: 'MOOSRLE 肌酸软糖（芒果）', icon: '🍬', dosage: '2粒（肌酸3g）', time: '随餐或运动后', timeSlot: 'morning', taken: false, stock: null, stockTotal: null, stockUnit: '粒', lowStockThreshold: 10, tags: ['运动营养'], note: 'MOOSRLE 肌酸软糖，芒果味。每粒5g，其中一水肌酸 1.5g（每粒能量49kJ、碳水2.9g、钠0mg）。规格 净含量300g＝60粒；每天 2 粒 ≈ 肌酸 3g。配料含麦芽糖醇液、异麦芽酮糖醇（代糖）等。', warning: '【标签提示】代糖含量较高，过量食用可能引起肠胃胀气或腹泻。肌酸会把水分带入肌肉细胞，服用期间请保证充足饮水。肾脏功能不全者请先咨询医生。' },
-        { id: 7, name: 'CPTKING 复合鱼油 (rTG型)', icon: '🐟', dosage: '2粒（每日1次）', time: '随餐（建议晚餐后）', timeSlot: 'evening', taken: false, stock: null, stockTotal: null, stockUnit: '粒', lowStockThreshold: 10, tags: ['鱼油'], note: 'CPTKING（赛霸）COMPOUND FISH OIL 复合鱼油，rTG型（再酯化甘油三酯）。每粒1g：鱼油提取物中 EPA 50%／DHA 40%，Omega-3 ≥95%。配料另含明胶、水、甘油、元宝枫籽油。规格 30g＝1g×10粒×3板（30粒/盒）。保质期至 2028-06-08。随餐服用（含脂肪的餐食帮助吸收）。', warning: '【标签提示】鱼油提取物≤3克/天、元宝枫籽油≤3克/天，本产品每日不超过 3粒；不适宜婴幼儿。高剂量鱼油可能影响凝血功能，正在服用抗凝/抗血小板药或准备手术前请先咨询医生。' },
+        { id: 4, name: 'MegLifeExten 活力精华加强版', icon: '🎯', dosage: '2粒（每日）', time: '晚餐后（19:30）', timeSlot: 'evening', taken: false, stock: null, stockTotal: null, stockUnit: '粒', lowStockThreshold: 10, tags: ['仅限男性'], note: 'MegLifeExten · VITALITY ESSENCE ULTRA（活力精华加强版）。每份2粒含：番茄红素 80mg、牛磺酸 1000mg、锯棕榈提取物 200mg(10:1)、南瓜籽提取物 120mg(20:1)、淫羊藿提取物 60mg(10:1)、当归提取物 30mg(10:1)。规格 60粒/瓶（按每日2粒约30天）。标签注明无糖、纯素友好。番茄红素为脂溶性，随晚餐（油脂最丰富的一餐）吸收更佳。', warning: '【标签说明】标签仅注明"不可替代药物"、请勿超过每日用量。成分含锯棕榈（可能影响凝血、干扰前列腺相关检查）与淫羊藿，正在服药或做检查前建议先告知医生。' },
+        { id: 5, name: 'VORSE 吡啶甲酸锌+甘氨酸镁', icon: '⚡', dosage: '1片（隔天1片）', time: '睡前一小时（21:00 · 隔天）', timeSlot: 'evening', taken: false, stock: null, stockTotal: null, stockUnit: '片', lowStockThreshold: 10, zincMg: 26, magnesiumMg: 118, cycleEnabled: true, cycleTakeDays: 1, cycleStopDays: 1, cycleStart: '2026-01-01', tags: ['隔天服用'], note: 'VORSE Zinc Picolinate。每片：吡啶甲酸锌 125mg（≈元素锌 26mg）、甘氨酸镁 834mg（≈元素镁 118mg），片重1700mg。规格 30片/瓶。批号 E260530，有效期至 2029-05-27，香港制造。为把每天的元素锌控制在 40mg 以内，本项**隔天**服用（A 日，奇数日）：吃到本项的那天锌 26mg；#10（锌 11mg）安排在另一天（B 日，偶数日），两项不会同一天吃。卡片上会显示今天该吃还是停服。', warning: '【标签提示】锌的每日可耐受最高摄入量约 40mg 元素锌，切勿超量；长期过量补锌可能导致铜缺乏。建议随餐服用。' },
+        { id: 6, name: 'MOOSRLE 肌酸软糖（芒果）', icon: '🍬', dosage: '2粒（肌酸3g）', time: '早餐后（8:30）', timeSlot: 'morning', taken: false, stock: null, stockTotal: null, stockUnit: '粒', lowStockThreshold: 10, tags: ['运动营养'], note: 'MOOSRLE 肌酸软糖，芒果味。每粒5g，其中一水肌酸 1.5g（每粒能量49kJ、碳水2.9g、钠0mg）。规格 净含量300g＝60粒；每天 2 粒 ≈ 肌酸 3g。配料含麦芽糖醇液、异麦芽酮糖醇（代糖）等。', warning: '【标签提示】代糖含量较高，过量食用可能引起肠胃胀气或腹泻。肌酸会把水分带入肌肉细胞，服用期间请保证充足饮水。肾脏功能不全者请先咨询医生。' },
+        { id: 7, name: 'CPTKING 复合鱼油 (rTG型)', icon: '🐟', dosage: '2粒（每日1次）', time: '晚餐后（19:30）', timeSlot: 'evening', taken: false, stock: null, stockTotal: null, stockUnit: '粒', lowStockThreshold: 10, tags: ['鱼油'], note: 'CPTKING（赛霸）COMPOUND FISH OIL 复合鱼油，rTG型（再酯化甘油三酯）。每粒1g：鱼油提取物中 EPA 50%／DHA 40%，Omega-3 ≥95%。配料另含明胶、水、甘油、元宝枫籽油。规格 30g＝1g×10粒×3板（30粒/盒）。保质期至 2028-06-08。随餐服用（含脂肪的餐食帮助吸收）。', warning: '【标签提示】鱼油提取物≤3克/天、元宝枫籽油≤3克/天，本产品每日不超过 3粒；不适宜婴幼儿。高剂量鱼油可能影响凝血功能，正在服用抗凝/抗血小板药或准备手术前请先咨询医生。' },
         { id: 8, name: 'Supovita 12合一多维牡蛎片', icon: '💊', dosage: '按说明 1片', time: '早餐后', timeSlot: 'morning', taken: false, active: false, stock: null, stockTotal: null, stockUnit: '粒', lowStockThreshold: 10, note: '复合维生素+牡蛎提取物，含锌、硒等，随餐服用。', warning: '含锌，避免与其他锌产品叠加；脂溶性维生素长期过量可能积累' },
-        { id: 9, name: 'Healthy Care 护肝排毒片', icon: '🛡️', dosage: '1粒（每日）', time: '随餐（建议晚餐后）', timeSlot: 'evening', taken: false, stock: null, stockTotal: null, stockUnit: '粒', lowStockThreshold: 10, tags: ['含亚硫酸盐'], note: 'Healthy Care Australia · Ultimate One-A-Day LIVER DETOX，规格 60粒（按每日1粒约60天），AUST L 421902。每粒：奶蓟草干果提取物 600mg（≈干果42g，标准化至水飞蓟宾 480mg）、姜黄干根茎提取物 80mg（≈2g）、朝鲜蓟干叶提取物 20mg（≈300mg）。标签注明：17岁及以下不适用。', warning: '【标签警示】① 极少数情况下姜黄可能损害肝脏；出现皮肤/眼睛发黄、异常疲劳、恶心、食欲不振、腹痛、深色尿液或瘙痒，请停药并就医。② 含亚硫酸盐，过敏者注意。③ 避免高剂量水飞蓟长期服用，建议定期监测肝功能；服药或准备手术前先咨询医生。' },
-        { id: 10, name: 'RAINBOWBAR 男性睾酮促进剂', icon: '🌱', dosage: '2片（每日）', time: '随餐（午餐后）', timeSlot: 'noon', taken: false, stock: null, stockTotal: null, stockUnit: '片', lowStockThreshold: 10, zincMg: 11, tags: ['仅限男性'], note: 'RAINBOWBAR MEN\'S T-BOOST，标称100% PURE／2300mg，规格 90片＝45份（每份2片，约一个半月）。每份2片含：葫芦巴提取物 1200mg、葫芦巴糖苷 600mg、DIM 200mg、原薯蓣皂苷 150mg、锌 11mg、黑胡椒提取物（95%胡椒碱）10mg、硼 8mg、维生素D3 500IU。建议：每日2片随餐，本项**每天吃**。#5（含锌 26mg）隔天吃，所以吃到 #5 的那天锌合计 11+26=37mg，仍在 40mg 以内。', warning: '【标签提示】请勿超过建议每日用量；营养补充剂不可替代药物。含葫芦巴（可能影响血糖）、DIM、胡椒碱（黑胡椒提取物，常被提到会影响药物代谢酶）与硼，正在服药者建议先咨询医生。' },
-        { id: 11, name: 'MEGA STRENGTH L-精氨酸 1000mg', icon: '💥', dosage: '1片（1000mg）', time: '随餐（每日1片）', timeSlot: 'noon', taken: false, stock: null, stockTotal: null, stockUnit: '片', lowStockThreshold: 10, tags: ['医药级'], note: '每片含 L-精氨酸盐酸盐 1000mg（医药级、游离形式）。标签建议随餐服用以减少肠胃刺激；每日1至2次、每次1片。', warning: '【标签警示】低血压患者，以及正在服用降压药、硝酸甘油或伟哥类（PDE5 抑制剂）药物的人群，标签明确标注「绝对禁止服用」，可能导致血压急剧下降。另：可能引起胃肠不适；有疱疹病毒感染史者慎用；哮喘患者慎用。' },
+        { id: 9, name: 'Healthy Care 护肝排毒片', icon: '🛡️', dosage: '1粒（每日）', time: '晚餐后（19:00）', timeSlot: 'evening', taken: false, stock: null, stockTotal: null, stockUnit: '粒', lowStockThreshold: 10, tags: ['含亚硫酸盐'], note: 'Healthy Care Australia · Ultimate One-A-Day LIVER DETOX，规格 60粒（按每日1粒约60天），AUST L 421902。每粒：奶蓟草干果提取物 600mg（≈干果42g，标准化至水飞蓟宾 480mg）、姜黄干根茎提取物 80mg（≈2g）、朝鲜蓟干叶提取物 20mg（≈300mg）。标签注明：17岁及以下不适用。', warning: '【标签警示】① 极少数情况下姜黄可能损害肝脏；出现皮肤/眼睛发黄、异常疲劳、恶心、食欲不振、腹痛、深色尿液或瘙痒，请停药并就医。② 含亚硫酸盐，过敏者注意。③ 避免高剂量水飞蓟长期服用，建议定期监测肝功能；服药或准备手术前先咨询医生。' },
+        { id: 10, name: 'RAINBOWBAR 男性睾酮促进剂', icon: '🌱', dosage: '2片（隔天2片）', time: '午餐后（12:30 · 隔天）', timeSlot: 'noon', taken: false, stock: null, stockTotal: null, stockUnit: '片', lowStockThreshold: 10, zincMg: 11, cycleEnabled: true, cycleTakeDays: 1, cycleStopDays: 1, cycleStart: '2026-01-02', tags: ['仅限男性', '隔天'], note: 'RAINBOWBAR MEN\'S T-BOOST，标称100% PURE／2300mg，规格 90片＝45份（每份2片，约一个半月）。每份2片含：葫芦巴提取物 1200mg、葫芦巴糖苷 600mg、DIM 200mg、原薯蓣皂苷 150mg、锌 11mg、黑胡椒提取物（95%胡椒碱）10mg、硼 8mg、维生素D3 500IU。建议：每日2片随餐；本项**隔天**服用（B 日，与 #5 的锌错开）：吃到本项的那天锌 11mg（若同日还吃 #21 则合计 21mg），不吃的那天为 0；#5（锌 26mg）安排在另一天，所以任何一天的元素锌都不超过 26mg，加上饮食也在 40mg 以内。', warning: '【标签提示】请勿超过建议每日用量；营养补充剂不可替代药物。含葫芦巴（可能影响血糖）、DIM、胡椒碱（黑胡椒提取物，常被提到会影响药物代谢酶）与硼，正在服药者建议先咨询医生。' },
+        { id: 11, name: 'MEGA STRENGTH L-精氨酸 1000mg', icon: '💥', dosage: '1片（1000mg）', time: '睡前（21:30）', timeSlot: 'evening', taken: false, stock: null, stockTotal: null, stockUnit: '片', lowStockThreshold: 10, tags: ['医药级'], note: '每片含 L-精氨酸盐酸盐 1000mg（医药级、游离形式）。标签建议随餐服用以减少肠胃刺激；每日1至2次、每次1片。⚠️ 已调到睡前（21:30）服用，与早晨服用的他达拉非（#17）错开约12小时，避开两段的血药浓度高峰重叠。', warning: '【标签警示】低血压患者，以及正在服用降压药、硝酸甘油或伟哥类（PDE5 抑制剂）药物的人群，标签明确标注「绝对禁止服用」，可能导致血压急剧下降。另：可能引起胃肠不适；有疱疹病毒感染史者慎用；哮喘患者慎用。【相互作用】与 PDE5 抑制剂（#17 他达拉非）合用时降压作用会叠加——本应用已把两者在时间上错开，但这不能彻底消除相互作用，如服用后出现头晕、眼前发黑等低血压症状，请立即停药并就医咨询医生。' },
         { id: 12, name: '小分子液体钙', icon: '🦴', dosage: '按说明', time: '午餐后', timeSlot: 'noon', taken: false, active: false, stock: null, stockTotal: null, stockUnit: '粒', lowStockThreshold: 10, note: '午餐后随餐服用，与铁锌间隔2小时以上。', warning: '过量可能增加结石风险，与铁锌竞争吸收' },
         { id: 13, name: '营养米粉', icon: '🍚', dosage: '按说明', time: '早餐/加餐', timeSlot: 'morning', taken: false, active: false, stock: null, stockTotal: null, stockUnit: '克', lowStockThreshold: 10, note: '作为代餐，早餐或加餐时服用。', warning: '过量可能导致热量过剩' },
         { id: 14, name: '口服胶原蛋白', icon: '✨', dosage: '按说明', time: '睡前1小时', timeSlot: 'evening', taken: false, active: false, stock: null, stockTotal: null, stockUnit: '克', lowStockThreshold: 10, note: '睡前1-2小时空腹服用，夜间修复效果更佳。', warning: '过量增加代谢负担' },
         { id: 15, name: '蛹虫草玛咖片', icon: '🍄', dosage: '按说明 1-2片', time: '早餐后/下午', timeSlot: 'morning', taken: false, active: false, stock: null, stockTotal: null, stockUnit: '片', lowStockThreshold: 10, note: '蛹虫草+玛咖，提升精力与状态，白天服用。', warning: '可能影响血糖/血压；晚上服用可能影响睡眠' },
         { id: 16, name: '达泊西汀 60mg', icon: '💊', dosage: '半片（30mg）', time: '按需 · 性活动前1-3小时', timeSlot: 'evening', taken: false, active: false, stock: null, stockTotal: null, stockUnit: '片', lowStockThreshold: 1, cycleEnabled: true, cycleTakeDays: 3, cycleStopDays: 1, cycleStart: getTodayStr(), tags: ['处方药'], note: '医生建议半片；按需服用，不建议连续每天使用，请按医生指示调整频次。', warning: '不可与MAO抑制剂、其他SSRI/SNRI、圣约翰草、5-HTP同用；避免酒精和西柚汁；头晕/晕厥风险' },
-        { id: 17, name: 'Tadarise-5（他达拉非 5mg）', icon: '💊', dosage: '1片（5mg）', time: '早餐后固定时间（≤9:00）', timeSlot: 'morning', taken: false, stock: null, stockTotal: null, stockUnit: '片', lowStockThreshold: 1, cycleEnabled: true, cycleTakeDays: 3, cycleStopDays: 1, cycleStart: getTodayStr(), tags: ['处方药'], note: 'Sunrise 出品 · Tadalafil Tablets IP 5mg · 规格 10×10＝100片。辅料适量，色素含酒石黄（Tartrazine）。遵医嘱服用；储存：阴凉干燥、低于30°C、避光、儿童接触不到。标签注明：仅凭泌尿科/精神科/内分泌科/性病科医生处方零售。', warning: '【处方药】绝对禁止与硝酸甘油等硝酸酯类药物同用（可致血压骤降、危及生命）；严重心血管疾病、低血压患者禁用。与其他扩血管／降压类产品同用需谨慎。副作用：头痛、消化不良、背痛、肌肉痛、面部潮红、鼻塞；极少数情况可能出现突然视力丧失或听力下降，需立即就医。' },
-        { id: 18, name: 'REPL HYPOWER MUSLI（阿育吠陀）', icon: '🌿', dosage: '1粒（每日）', time: '饭后（每日1次）', timeSlot: 'morning', taken: false, stock: null, stockTotal: null, stockUnit: '粒', lowStockThreshold: 1, tags: ['阿育吠陀', '仅限男性'], note: '每粒500mg，含：Safed Musli 120mg、Sudha Shilajit 105mg、南非醉茄 95mg、刺毛黧豆（含左旋多巴）60mg、天门冬 60mg、Vidarikand 35mg、肉豆蔻 10mg、Abhrak Bhasm（云母灰）10mg。每日1粒，饭后服用（每天吃，不是吃几天停几天）。', warning: '【成分提示】① 含刺毛黧豆（左旋多巴）：正在服用帕金森药物、抗抑郁药（尤其 MAO 抑制剂）、抗精神病药物者应绝对避免。② 含 Shilajit 与云母灰（Bhasm）等矿物成分，此类阿育吠陀制剂有重金属（铅/汞/砷）超标风险，长期或超量服用可能损伤肝肾。③ 含南非醉茄，需关注甲状腺、血压、血糖。④ 仅限成年男性。⑤ 出现恶心、头晕、皮肤发黄、尿液变色等请立即停药就医。' },
+        { id: 17, name: 'Tadarise-5（他达拉非 5mg）', icon: '💊', dosage: '1片（5mg）', time: '早餐后（8:00，固定）', timeSlot: 'morning', taken: false, stock: null, stockTotal: null, stockUnit: '片', lowStockThreshold: 1, cycleEnabled: true, cycleTakeDays: 3, cycleStopDays: 1, cycleStart: getTodayStr(), tags: ['处方药'], note: 'Sunrise 出品 · Tadalafil Tablets IP 5mg · 规格 10×10＝100片。辅料适量，色素含酒石黄（Tartrazine）。遵医嘱服用；储存：阴凉干燥、低于30°C、避光、儿童接触不到。标签注明：仅凭泌尿科/精神科/内分泌科/性病科医生处方零售。', warning: '【处方药】绝对禁止与硝酸甘油等硝酸酯类药物同用（可致血压骤降、危及生命）；严重心血管疾病、低血压患者禁用。与其他扩血管／降压类产品同用需谨慎。副作用：头痛、消化不良、背痛、肌肉痛、面部潮红、鼻塞；极少数情况可能出现突然视力丧失或听力下降，需立即就医。' },
+        { id: 18, name: 'REPL HYPOWER MUSLI（阿育吠陀）', icon: '🌿', dosage: '1粒（每日）', time: '下午（15:00）', timeSlot: 'afternoon', taken: false, stock: null, stockTotal: null, stockUnit: '粒', lowStockThreshold: 1, tags: ['阿育吠陀', '仅限男性'], note: '每粒500mg，含：Safed Musli 120mg、Sudha Shilajit 105mg、南非醉茄 95mg、刺毛黧豆（含左旋多巴）60mg、天门冬 60mg、Vidarikand 35mg、肉豆蔻 10mg、Abhrak Bhasm（云母灰）10mg。每日1粒，饭后服用（每天吃，不是吃几天停几天）。⚠️ 已调到下午（15:00）服用：本项含左旋多巴与南非醉茄，与 X5（#20）的育亨宾兴奋作用错开，避免同服的叠加兴奋/失眠。', warning: '【成分提示】① 含刺毛黧豆（左旋多巴）：正在服用帕金森药物、抗抑郁药（尤其 MAO 抑制剂）、抗精神病药物者应绝对避免。② 含 Shilajit 与云母灰（Bhasm）等矿物成分，此类阿育吠陀制剂有重金属（铅/汞/砷）超标风险，长期或超量服用可能损伤肝肾。③ 含南非醉茄，需关注甲状腺、血压、血糖。④ 仅限成年男性。⑤ 出现恶心、头晕、皮肤发黄、尿液变色等请立即停药就医。' },
         { id: 19, name: 'NOW Foods 吡啶甲酸锌 50mg', icon: '⚡', dosage: '1粒（元素锌 50mg）', time: '已移出每日轮换', timeSlot: 'afternoon', taken: false, active: false, stock: null, stockTotal: null, stockUnit: '粒', lowStockThreshold: 10, zincMg: 50, tags: ['高剂量锌', '已移出轮换'], note: 'NOW Foods Zinc Picolinate。每份1粒含元素锌 50mg，规格 60粒。★ 已移出每日清单：单粒 50mg 本身就超过"每天 40mg"的参考上限，任何按天轮换的安排里，只要那天吃了它就会超标。想恢复请点本项的「重新开始」。', warning: '【应用参考】单粒元素锌 50mg，已超过应用提示里"每天锌总量不宜长期超过 40mg"的参考值；锌过量会影响铜吸收。请按标签或医生建议服用。' },
-        { id: 20, name: 'X5 TEST FORCE', icon: '🌿', dosage: '2粒（每日）／活动前3粒', time: '随餐（每日2粒）', timeSlot: 'morning', taken: false, stock: null, stockTotal: null, stockUnit: '粒', lowStockThreshold: 10, tags: ['草本', '仅限男性'], note: 'X5 TEST FORCE（强效草本混合物）。每份2粒含：淫羊藿提取物 500mg（含淫羊藿苷 50mg）、玛卡 1200mg、蒺藜提取物 250mg（含皂苷 112.5mg）、育亨宾提取物 80mg（标准化含2%育亨宾生物碱 ≈1.6mg）、L-精氨酸盐酸盐 40mg。规格 90粒＝45份。标签建议：每日2粒随餐；为更快效果可在活动前60-90分钟服3粒。⚠️ 倒班注意：育亨宾有兴奋作用，夜班前（D2）或夜班后（D3）的早晨服用可能影响班前觉/补觉；建议只在白班日/休息日的早晨服用。', warning: '【标签警示】① 含育亨宾（Yohimbe）：作用较强的植物生物碱，可能引起血压升高、心跳加快、焦虑、失眠；有高血压、心脏病、焦虑症，或正在服用降压药、抗抑郁药（尤其 MAO 抑制剂）、抗凝药者应避免。② 不要与硝酸酯类药物或其他血管扩张剂同服。③ 标签建议活动前服3粒属急性用法，请勿睡前服用。④ 请严格遵守每日2粒（或短期3粒），切勿超量。⑤ 有前列腺或激素相关疾病、正在服用其他药物者，务必先咨询医生。' },
-        { id: 21, name: 'FoYes 多种维生素矿物质耐力片', icon: '🧬', dosage: '2片（隔天2片）', time: '随餐（早餐后）· 隔天', timeSlot: 'morning', taken: false, stock: null, stockTotal: null, stockUnit: '片', lowStockThreshold: 10, zincMg: 10, magnesiumMg: 160, cycleEnabled: true, cycleTakeDays: 1, cycleStopDays: 1, cycleStart: '2026-01-02', tags: ['维生素矿物质', '隔天'], note: 'FoYes / EXE[FIT] 多种维生素矿物质耐力片 · 运动营养食品（耐力类）· GB 24154 · 生产许可证 SC10633021100134 · 净含量 90g＝1.0g×90片。食用方法：吞食，每日1次、每次2片。每份（2片）：能量15kJ、碳水0.9g、钠2mg；维生素A 220µg、D 6.0µg、E 10mg α-TE、B1 3.0mg、B2 1.2mg、B6 1.6mg、B12 2.6µg、C 80mg、烟酸14mg、叶酸120µg、泛酸3mg、生物素40µg；矿物质 镁160mg、钙200mg、铁2.5mg、锌10mg、硒40µg、铜0.8mg、锰1.6mg、钼90µg、铬24µg。另添加黑胡椒提取物。为把每天元素锌控制在 40mg 以内，本项与 #5 隔天交替（两项不会同一天吃）。', warning: '【标签提示】本品为运动营养食品，不能替代药物治疗。含黑胡椒提取物（胡椒碱，属生物利用度增强剂），可能提高同服药物或补剂的血药浓度——正在服用处方药时请先咨询医生。有肾脏疾病或正在服用利尿剂等药物者，补充矿物质前建议先咨询医生。' }
+        { id: 20, name: 'X5 TEST FORCE', icon: '🌿', dosage: '2粒（每日）／活动前3粒', time: '午餐后（12:30）', timeSlot: 'noon', taken: false, stock: null, stockTotal: null, stockUnit: '粒', lowStockThreshold: 10, tags: ['草本', '仅限男性'], note: 'X5 TEST FORCE（强效草本混合物）。每份2粒含：淫羊藿提取物 500mg（含淫羊藿苷 50mg）、玛卡 1200mg、蒺藜提取物 250mg（含皂苷 112.5mg）、育亨宾提取物 80mg（标准化含2%育亨宾生物碱 ≈1.6mg）、L-精氨酸盐酸盐 40mg。规格 90粒＝45份。标签建议：每日2粒随餐；为更快效果可在活动前60-90分钟服3粒。⚠️ 已调到午餐后服用：① 他达拉非（#17，早晨）是扩血管降压，育亨宾是升压——血药高峰不重叠可减小血压波动幅度；② 育亨宾有兴奋作用，夜间（尤其与睡前服用的精氨酸同时段）服用会影响睡眠。活动前的急性3粒用法仍照标签。倒班注意：夜班日按实际作息把"午餐后"平移到白天中段的一餐。', warning: '【标签警示】① 含育亨宾（Yohimbe）：作用较强的植物生物碱，可能引起血压升高、心跳加快、焦虑、失眠；有高血压、心脏病、焦虑症，或正在服用降压药、抗抑郁药（尤其 MAO 抑制剂）、抗凝药者应避免。【相互作用】与降压/扩血管类药物（#17 他达拉非）方向相反，可能引起血压不稳——已错开服用时段，但如仍出现头晕、心悸等请停用并就医。② 不要与硝酸酯类药物或其他血管扩张剂同服。③ 标签建议活动前服3粒属急性用法，请勿睡前服用。④ 请严格遵守每日2粒（或短期3粒），切勿超量。⑤ 有前列腺或激素相关疾病、正在服用其他药物者，务必先咨询医生。' },
+        { id: 21, name: 'FoYes 多种维生素矿物质耐力片', icon: '🧬', dosage: '2片（隔天2片）', time: '早餐后（8:30 · 隔天）', timeSlot: 'morning', taken: false, stock: null, stockTotal: null, stockUnit: '片', lowStockThreshold: 10, zincMg: 10, magnesiumMg: 160, cycleEnabled: true, cycleTakeDays: 1, cycleStopDays: 1, cycleStart: '2026-01-02', tags: ['维生素矿物质', '隔天'], note: 'FoYes / EXE[FIT] 多种维生素矿物质耐力片 · 运动营养食品（耐力类）· GB 24154 · 生产许可证 SC10633021100134 · 净含量 90g＝1.0g×90片。食用方法：吞食，每日1次、每次2片。每份（2片）：能量15kJ、碳水0.9g、钠2mg；维生素A 220µg、D 6.0µg、E 10mg α-TE、B1 3.0mg、B2 1.2mg、B6 1.6mg、B12 2.6µg、C 80mg、烟酸14mg、叶酸120µg、泛酸3mg、生物素40µg；矿物质 镁160mg、钙200mg、铁2.5mg、锌10mg、硒40µg、铜0.8mg、锰1.6mg、钼90µg、铬24µg。另添加黑胡椒提取物。为把每天元素锌控制在 40mg 以内，本项与 #5 隔天交替（两项不会同一天吃）。', warning: '【标签提示】本品为运动营养食品，不能替代药物治疗。含黑胡椒提取物（胡椒碱，属生物利用度增强剂），可能提高同服药物或补剂的血药浓度——正在服用处方药时请先咨询医生。有肾脏疾病或正在服用利尿剂等药物者，补充矿物质前建议先咨询医生。' }
       ].map(normalizeSupplementItem);
     }
 
@@ -669,6 +779,8 @@
           });
           // 再还原用户数据
           if (keptTimeSlot) cur.timeSlot = keptTimeSlot;
+          // 相互作用错开项：强制覆盖为新时段（用户自行改的时段也必须让位，安全优先）
+          if (SUPPLEMENT_RESLOT_IDS.indexOf(t.id) !== -1) cur.timeSlot = t.timeSlot;
           cur.records = keptRecords;
           if (keptStock !== undefined) cur.stock = keptStock;
           if (keptStockTotal !== undefined) cur.stockTotal = keptStockTotal;
@@ -770,7 +882,7 @@
         if (!Array.isArray(saved.modules.daily.tomorrowPlans)) saved.modules.daily.tomorrowPlans = [];
         if (!saved.modules.finance) saved.modules.finance = {};
         const fin = saved.modules.finance;
-        if (fin.targetAmount === undefined) fin.targetAmount = 10000;
+        if (fin.targetAmount === undefined) fin.targetAmount = 30000000;
         if (fin.currentAmount === undefined) fin.currentAmount = 0;
         if (fin.monthlyBudget === undefined) fin.monthlyBudget = 0;
         if (!fin.transactions) fin.transactions = [];
@@ -829,6 +941,40 @@
           ];
         }
         fromVersion = 1;
+      }
+
+      if (fromVersion < 2) {
+        // V1 → V2：目标金额的旧占位默认值是 10000，而实际存款是千万级，
+        // 「目标 1 万 · 已达成」没有任何意义。只有目标恰好还是这个占位值时才提升，
+        // 用户自己设过的数字（哪怕真的是 1 万）不动。
+        const fin = saved.modules && saved.modules.finance;
+        if (fin && Number(fin.targetAmount) === 10000) {
+          fin.targetAmount = 30000000;
+          console.log('[Migration] 目标金额占位值 10000 → 30000000');
+        }
+        fromVersion = 2;
+      }
+
+      if (fromVersion < 3) {
+        // V2 → V3：出厂那套存款资产只合计 2600 万，漏了 85 万活钱，于是"总余额"永远少一截。
+        // 只有当前资产还是完完整整那 6 项、金额一个都没改过，才补上这 85 万；
+        // 用户自己加过、改过、删过的资产一律不动（宁可少给，不能覆盖真实数据）。
+        const fin = saved.modules && saved.modules.finance;
+        const dep = fin && Array.isArray(fin.deposits) ? fin.deposits : null;
+        const OLD_DEFAULTS = [
+          ['dep_1', 12000000], ['dep_2', 5000000], ['dep_3', 1500000],
+          ['dep_4', 1500000], ['dep_5', 1000000], ['dep_6', 5000000]
+        ];
+        const pristine = !!dep && dep.length === OLD_DEFAULTS.length
+          && OLD_DEFAULTS.every(([id, amt]) => {
+            const d = dep.find(x => x && x.id === id);
+            return d && Number(d.amount) === amt;
+          });
+        if (pristine) {
+          dep.push({ id: 'dep_7', name: '活期 / 现金（随时可用）', bank: '活期账户', term: '活期', amount: 850000, rate: 0.003 });
+          console.log('[Migration] 存款资产补上 85 万活钱（出厂配置漏项），合计 2685 万');
+        }
+        fromVersion = 3;
       }
 
       saved.schemaVersion = toVersion;
@@ -957,6 +1103,8 @@
         if (!fin.marketHistory || typeof fin.marketHistory !== 'object') { fin.marketHistory = {}; repaired = true; }
         if (!Array.isArray(fin.funds)) { fin.funds = []; repaired = true; }
         if (!Array.isArray(fin.habits)) { fin.habits = []; repaired = true; }
+        if (!Array.isArray(fin.deposits)) { fin.deposits = createDefaultDeposits(); repaired = true; }
+        if (!fin.depositStartDate) { fin.depositStartDate = getTodayStr(); repaired = true; }
       }
       if (!Array.isArray(data.modules.manifestation.goals)) {
         data.modules.manifestation.goals = [];
@@ -971,6 +1119,11 @@
         data.modules.supplements.items = validSupps;
         repaired = true;
       }
+      // 补剂清单升级检查：每次启动都跑一次（内部有 listVersion 判断，已是最新则立即返回）。
+      // 注意不能只在 runMigrations 的 V0→V1 里调——schemaVersion 已到 1 的老用户会永远走不到那里，
+      // 导致清单版本号升级后（新增/改时段/改文案）老数据收不到更新。
+      // 不置 repaired：迁移走函数结尾的 supplementsMigrated 静默保存通道，避免误弹"数据异常"告警。
+      migrateSupplementList(data);
       if (!data.modules.body || !Array.isArray(data.modules.body.records)) {
         data.modules.body = { records: [] };
         repaired = true;
@@ -1097,12 +1250,21 @@
         bar.id = 'updateBanner';
         bar.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:9999;background:linear-gradient(90deg,#64ffda,#00d4ff);color:#0f0f23;padding:10px 16px;font-size:14px;font-weight:600;display:flex;align-items:center;justify-content:center;gap:12px;transform:translateY(-100%);transition:transform 0.3s ease;box-shadow:0 2px 12px rgba(0,212,255,0.3);';
         bar.innerHTML = '<span>🎉 发现新版本，点击更新</span><button style="background:#0f0f23;color:#64ffda;border:none;padding:6px 14px;border-radius:20px;font-size:13px;font-weight:600;cursor:pointer;">立即更新</button>';
-        bar.querySelector('button').onclick = () => {
-          // 强制跳过等待并刷新
-          if (navigator.serviceWorker.controller) {
-            navigator.serviceWorker.controller.postMessage({ action: 'skipWaiting' });
+        bar.querySelector('button').onclick = async () => {
+          // 关键：skipWaiting 必须发给"等待中的新 worker"。
+          // 以前发给 navigator.serviceWorker.controller（当前生效的旧 worker），它收到后
+          // 只是再 skipWaiting 一次，什么也不会发生，于是点了"立即更新"没反应。
+          let waiting = null;
+          try {
+            const reg = await navigator.serviceWorker.getRegistration();
+            waiting = reg && reg.waiting;
+          } catch (e) {}
+          if (waiting) {
+            waiting.postMessage({ action: 'skipWaiting' });
+            setTimeout(() => location.reload(), 1500);   // 激活后 controllerchange 通常会先刷；这里兜底
+          } else {
+            location.reload();
           }
-          location.reload();
         };
         document.body.appendChild(bar);
       }
@@ -1318,7 +1480,7 @@
       sleepHours: { min: 0, max: 24, unit: '小时', label: '睡眠时长' },
       temperature: { min: 34, max: 42, unit: '°C', label: '体温' },
       supplementDosage: { min: 0, max: 5000, unit: 'mg', label: '单次剂量' },
-      financeAmount: { min: -9999999, max: 9999999, unit: '元', label: '金额' }
+      financeAmount: { min: 0.01, max: 9999999, unit: '元', label: '金额' }
     };
 
     function clampValue(value, type) {
@@ -1377,6 +1539,91 @@
       return habit.period - mod;
     }
 
+    // ========== 周期打卡：新增项目（间隔天数 / 基准日期 / 轮转周期）==========
+    // 以前 addHabit() 对所有模块都只建 type:'daily'，所以在「周期打卡」里加出来的其实是
+    // 普通每日打卡 —— 既没有间隔天数也没有基准日期，只能事后进"编辑"里补。
+    function openCycleAddModal(prefillName) {
+      const nameEl = document.getElementById('cycleAddName');
+      const typeEl = document.getElementById('cycleAddType');
+      if (!nameEl || !typeEl) return;
+      nameEl.value = prefillName || '';
+      typeEl.value = 'period';
+      renderCycleAddFields();
+      document.getElementById('cycleAddOverlay').classList.add('show');
+      setTimeout(() => nameEl.focus(), 50);
+    }
+
+    function closeCycleAddModal(e) {
+      if (e && e.target && e.target.id !== 'cycleAddOverlay') return;
+      const el = document.getElementById('cycleAddOverlay');
+      if (el) el.classList.remove('show');
+    }
+
+    function renderCycleAddFields() {
+      const typeEl = document.getElementById('cycleAddType');
+      const type = typeEl ? typeEl.value : 'period';
+      const box = document.getElementById('cycleAddFields');
+      if (!box) return;
+      if (type === 'cycle') {
+        box.innerHTML = `
+          <div class="fund-form-row"><label>周期天数</label><input type="number" class="fund-form-input" id="cycleAddLength" min="1" max="60" value="4"></div>
+          <div class="fund-form-row"><label>状态列表（逗号分隔，数量要等于周期天数）</label><input type="text" class="fund-form-input" id="cycleAddStates" value="休息,白班,夜班,下夜班"></div>
+          <div class="fund-form-row"><label>起始日期</label><input type="date" class="fund-form-input" id="cycleAddStart" value="${getTodayStr()}"></div>
+        `;
+      } else {
+        box.innerHTML = `
+          <div class="fund-form-row"><label>间隔天数</label><input type="number" class="fund-form-input" id="cycleAddPeriod" min="1" max="365" value="5"></div>
+          <div class="fund-form-row"><label>基准日期（从这天算起，每 N 天一次）</label><input type="date" class="fund-form-input" id="cycleAddBase" value="${getTodayStr()}"></div>
+        `;
+      }
+    }
+
+    function saveCycleAdd() {
+      const name = (document.getElementById('cycleAddName').value || '').trim();
+      const type = document.getElementById('cycleAddType').value;
+      if (!name) { alert('请填写名称'); return; }
+      const mod = data.modules.cycle;
+      if (!mod) { alert('周期模块数据异常，请先刷新页面'); return; }
+
+      const allHabits = Object.values(data.modules).reduce((acc, m) => acc.concat(m.habits || []), []);
+      const habit = {
+        id: Date.now(),
+        name: name,
+        icon: ICONS[allHabits.length % ICONS.length],
+        type: type,
+        records: []
+      };
+
+      if (type === 'cycle') {
+        const len = parseInt(document.getElementById('cycleAddLength').value, 10);
+        if (!len || len < 1) { alert('周期天数必须 ≥ 1'); return; }
+        const states = (document.getElementById('cycleAddStates').value || '')
+          .split(/[,，、\s]+/).map(s => s.trim()).filter(Boolean);
+        if (states.length !== len) {
+          alert('状态数量（' + states.length + '）要和周期天数（' + len + '）一致');
+          return;
+        }
+        habit.cycleLength = len;
+        habit.cycleStates = states;
+        habit.cycleStart = document.getElementById('cycleAddStart').value || getTodayStr();
+      } else {
+        const period = parseInt(document.getElementById('cycleAddPeriod').value, 10);
+        if (!period || period < 1) { alert('间隔天数必须 ≥ 1'); return; }
+        habit.type = 'period';
+        habit.period = period;
+        habit.baseDate = document.getElementById('cycleAddBase').value || getTodayStr();
+        habit.notes = {};
+      }
+
+      mod.habits.push(habit);
+      saveData();
+      closeCycleAddModal();
+      renderModule('cycle');
+      updateTotalStats();
+      renderNav();
+      showInfoToast('已添加「' + name + '」');
+    }
+
     function getCycleStateClass(state) {
       const map = { '休息': 'rest', '白班': 'work', '夜班': 'night', '下夜班': 'off', '喂食': 'feed', '停喂': 'stop' };
       return map[state] || 'rest';
@@ -1433,14 +1680,16 @@
             ]
           },
           finance: { 
-            targetAmount: 10000,
+            targetAmount: 30000000,
             currentAmount: 0,
             monthlyBudget: 0,
             transactions: [],
             marketData: {},
             marketHistory: {},
             funds: [],
-            habits: [] 
+            habits: [],
+            deposits: createDefaultDeposits(),
+            depositStartDate: '2026-10-23'
           },
           cycle: {
             habits: [
@@ -1565,6 +1814,7 @@
     function openHeaderMenu() {
       const overlay = document.getElementById('headerMenuOverlay');
       if (overlay) overlay.classList.add('show');
+      refreshBgMotionLabel();
     }
 
     function closeHeaderMenu(e) {
@@ -1645,6 +1895,13 @@
     function addHabit() {
       const input = document.getElementById('moduleInput');
       const name = input.value.trim();
+      // 周期打卡模块：新增时要设间隔天数/基准日期（或轮转周期），走专用弹窗。
+      // 其他模块保持"输入框回车即建"的轻量流程。
+      if (activeModule === 'cycle') {
+        openCycleAddModal(name);
+        input.value = '';
+        return;
+      }
       if (!name) return;
       const mod = data.modules[activeModule];
       const allHabits = Object.values(data.modules).reduce((acc, m) => acc.concat(m.habits || []), []);
@@ -1666,36 +1923,47 @@
 
     // ========== 财务管理专用函数 ==========
     function formatMoney(num) {
-      return '¥' + Number(num).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      const n = Number(num);
+      if (!Number.isFinite(n)) return '¥0.00';   // 导入的备份里 amount 是 "abc"/null 时不再输出 ¥NaN
+      return '¥' + n.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     }
 
     function getFinanceStats() {
       const fin = data.modules.finance;
       const target = fin.targetAmount || 0;
-      const current = fin.currentAmount || 0;
+      // 总存款（总余额）= 存款资产本金 + 已计息收益 + 收支流水净额
+      // 以前只算「本金 + 收支」，下面「存款资产」卡片里算出来的利息没有并进来，
+      // 所以顶部那个数字永远比真实余额少一截（利息是按天累计的，越久差得越多）。
+      const deposit = getDepositStats();
+      const principal = deposit.principal;
+      const interest = deposit.cumulative;
+      const txNet = (fin.transactions || []).reduce((s, t) => s + (t.type === 'income' ? (Number(t.amount) || 0) : -(Number(t.amount) || 0)), 0);
+      const current = principal + interest + txNet;
       const budget = fin.monthlyBudget || 0;
-      const pct = target > 0 ? Math.min(100, Math.round(current / target * 100)) : 0;
+      // 存款为负时不再出现负百分比；没设目标就显示 0%
+      const pct = target > 0 ? Math.max(0, Math.min(100, Math.round(current / target * 100))) : 0;
       const remaining = Math.max(0, target - current);
       const txs = fin.transactions || [];
       const now = new Date();
       const monthTxs = txs.filter(t => {
-        const d = new Date(t.date + 'T00:00:00');
+        const d = new Date(String(t.date || '') + 'T00:00:00');
+        if (isNaN(d.getTime())) return false;   // 缺 date 的脏数据不参与本月统计，也不能让整页崩
         return d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear();
       });
-      const monthIncome = monthTxs.filter(t => t.type === 'income').reduce((s, t) => s + t.amount, 0);
-      const monthExpense = monthTxs.filter(t => t.type === 'expense').reduce((s, t) => s + t.amount, 0);
+      const monthIncome = monthTxs.filter(t => t.type === 'income').reduce((s, t) => s + (Number(t.amount) || 0), 0);
+      const monthExpense = monthTxs.filter(t => t.type === 'expense').reduce((s, t) => s + (Number(t.amount) || 0), 0);
       const monthSpent = monthExpense;
       const budgetRemaining = Math.max(0, budget - monthSpent);
       const budgetPct = budget > 0 ? Math.min(100, Math.round(monthSpent / budget * 100)) : 0;
       const categoryMap = {};
       monthTxs.filter(t => t.type === 'expense').forEach(t => {
         const cat = t.category || '其他';
-        categoryMap[cat] = (categoryMap[cat] || 0) + t.amount;
+        categoryMap[cat] = (categoryMap[cat] || 0) + (Number(t.amount) || 0);
       });
       const expenseCategories = Object.entries(categoryMap)
         .map(([name, amount]) => ({ name: name, amount: amount }))
         .sort((a, b) => b.amount - a.amount);
-      return { target, current, budget, pct, remaining, txs, monthIncome, monthExpense, monthSpent, budgetRemaining, budgetPct, expenseCategories };
+      return { target, principal, interest, txNet, current, budget, pct, remaining, txs, monthIncome, monthExpense, monthSpent, budgetRemaining, budgetPct, expenseCategories };
     }
 
     function getFinanceTrend() {
@@ -1709,12 +1977,13 @@
       }
       txs.forEach(tx => {
         if (!tx.date) return;
-        const d = new Date(tx.date + 'T00:00:00');
+        const d = new Date(String(tx.date) + 'T00:00:00');
+        if (isNaN(d.getTime())) return;
         const key = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
         const month = months.find(m => m.key === key);
         if (!month) return;
-        if (tx.type === 'income') month.income += tx.amount;
-        else month.expense += tx.amount;
+        if (tx.type === 'income') month.income += (Number(tx.amount) || 0);
+        else month.expense += (Number(tx.amount) || 0);
       });
       return months;
     }
@@ -1822,7 +2091,8 @@
       const amountCheck = clampValue(amountRaw, 'financeAmount');
       if (!amountCheck.valid) { alert(amountCheck.msg); return; }
       const amount = amountCheck.value;
-      if (amount === 0) { alert('金额不能为 0'); return; }
+      // 双保险：支出填负数会变成"存款 +100"，这里直接拦死
+      if (!(amount > 0)) { alert('金额必须大于 0'); return; }
 
       const tx = {
         id: Date.now(),
@@ -1865,9 +2135,12 @@
     }
 
     // ========== 财务管理渲染 ==========
+    // 交易列表：默认显示最近 20 笔，超出部分可「展开全部」（以前写死 slice(0,20)，
+    // 第 21 笔起既看不见也删不掉，而标题却写着"共 N 笔"）
     function renderTxListHtml(stats) {
-      const recentTxs = stats.txs.slice(0, 20);
-      if (recentTxs.length === 0) {
+      const allTxs = stats.txs || [];
+      const shown = financeTxExpanded ? allTxs : allTxs.slice(0, 20);
+      if (shown.length === 0) {
         return `
           <div class="empty-state" style="padding:30px 20px">
             <div class="big" style="font-size:36px">📒</div>
@@ -1875,18 +2148,19 @@
           </div>
         `;
       }
-      return recentTxs.map(tx => {
+      return shown.map(tx => {
         const isIncome = tx.type === 'income';
         const color = isIncome ? '#00e676' : '#ff5252';
         const sign = isIncome ? '+' : '-';
-        const txDate = tx.date === today ? '今天' : tx.date.slice(5);
+        const dateStr = String(tx.date || '');
+        const txDate = dateStr === today ? '今天' : (dateStr.length >= 10 ? dateStr.slice(5) : '无日期');
         return `
           <div class="tx-item" onclick="deleteTransaction(${tx.id})" title="点击删除">
             <div class="tx-left">
               <div class="tx-icon" style="background:${isIncome ? 'rgba(0,230,118,0.15)' : 'rgba(255,82,82,0.15)'};border-color:${isIncome ? 'rgba(0,230,118,0.25)' : 'rgba(255,82,82,0.25)'};color:${color}">${isIncome ? '↓' : '↑'}</div>
               <div class="tx-info">
                 <div class="tx-name">${escapeHtml(tx.note || (isIncome ? '收入' : '支出'))}</div>
-                <div class="tx-date">${txDate} · ${escapeHtml(tx.category || '其他')}</div>
+                <div class="tx-date">${escapeHtml(txDate)} · ${escapeHtml(tx.category || '其他')}</div>
               </div>
             </div>
             <div class="tx-amount" style="color:${color}">${sign}${formatMoney(tx.amount)}</div>
@@ -1895,22 +2169,31 @@
       }).join('');
     }
 
+    function toggleFinanceTxExpanded() {
+      financeTxExpanded = !financeTxExpanded;
+      if (activeModule === 'finance') renderModule('finance');
+    }
+
+    function renderTxSectionInnerHtml(stats) {
+      const total = (stats.txs || []).length;
+      return `
+        <div class="tx-section-header">
+          <span class="tx-section-title">📝 最近记录</span>
+          <span class="tx-section-count">共 ${total} 笔</span>
+        </div>
+        <div class="tx-list">${renderTxListHtml(stats)}</div>
+        ${total > 20 ? `<button class="tx-toggle-btn" onclick="toggleFinanceTxExpanded()">${financeTxExpanded ? '收起，只看最近 20 笔' : '展开全部 ' + total + ' 笔'}</button>` : ''}
+      `;
+    }
+
     function updateFinanceInPlace() {
-      const txSection = document.querySelector('.tx-section');
+      const stats = getFinanceStats();
+      const txSection = document.getElementById('txSection');
       if (!txSection) {
         renderModule('finance');
         return;
       }
-      const stats = getFinanceStats();
-      txSection.innerHTML = `
-        <div class="tx-section-header">
-          <span class="tx-section-title">📝 最近记录</span>
-          <span class="tx-section-count">共 ${stats.txs.length} 笔</span>
-        </div>
-        <div class="tx-list">
-          ${renderTxListHtml(stats)}
-        </div>
-      `;
+      txSection.innerHTML = renderTxSectionInnerHtml(stats);
       const amountEl = document.getElementById('currentAmountDisplay');
       if (amountEl) amountEl.textContent = formatMoney(stats.current);
       const todayTxs = (stats.txs || []).filter(t => t.date === today);
@@ -1922,23 +2205,31 @@
       if (todayIncomeEl) todayIncomeEl.textContent = formatMoney(todayIncome);
       const todayCountEl = document.getElementById('todayTxCount');
       if (todayCountEl) todayCountEl.textContent = String(todayTxs.length);
-      const cardSub = document.querySelector('.finance-card-sub');
-      if (cardSub) {
-        cardSub.innerHTML = `
-          <span>目标 ${formatMoney(stats.target)}</span>
-          <span style="color:${stats.remaining > 0 ? '#ff9f43' : '#00e676'}">${stats.remaining > 0 ? '还差 ' + formatMoney(stats.remaining) : '已达成 🎉'}</span>
+      const breakdownEl = document.getElementById('financeBalanceBreakdown');
+      if (breakdownEl) {
+        breakdownEl.innerHTML = `
+          <span>本金 ${formatMoney(stats.principal)}</span>
+          <span>利息 +${formatMoney(stats.interest)}</span>
+          <span>收支 ${stats.txNet >= 0 ? '+' : '−'}${formatMoney(Math.abs(stats.txNet))}</span>
+        `;
+      }
+      const targetSub = document.getElementById('financeTargetSub');
+      if (targetSub) {
+        targetSub.innerHTML = `
+          <span>${stats.target > 0 ? '目标 ' + formatMoney(stats.target) : '未设置目标（点下方「设目标」）'}</span>
+          <span style="color:${stats.remaining > 0 ? '#ff9f43' : '#00e676'}">${stats.target <= 0 ? '' : (stats.remaining > 0 ? '还差 ' + formatMoney(stats.remaining) : '已达成 🎉')}</span>
         `;
       }
       const fill = document.querySelector('.finance-progress-fill');
       if (fill) fill.style.width = stats.pct + '%';
       const text = document.querySelector('.finance-progress-text');
       if (text) text.textContent = stats.pct + '%';
-      const budgetCard = document.querySelector('.budget-card');
-      if (budgetCard) budgetCard.outerHTML = renderBudgetCardHtml(stats);
-      const categorySection = document.querySelector('.category-section');
-      if (categorySection) categorySection.outerHTML = renderCategorySectionHtml(stats);
-      const trendSection = document.querySelector('.trend-section');
-      if (trendSection) trendSection.outerHTML = renderFinanceTrendHtml();
+      const budgetWrap = document.getElementById('financeBudgetWrap');
+      if (budgetWrap) budgetWrap.innerHTML = renderBudgetCardHtml(stats);
+      const categoryWrap = document.getElementById('financeCategoryWrap');
+      if (categoryWrap) categoryWrap.innerHTML = renderCategorySectionHtml(stats);
+      const trendWrap = document.getElementById('financeTrendWrap');
+      if (trendWrap) trendWrap.innerHTML = renderFinanceTrendHtml();
       const mp = document.querySelector('.module-title-bar .m-progress');
       if (mp) mp.textContent = stats.pct + '%';
     }
@@ -1991,12 +2282,243 @@
       `;
     }
 
+    // ========== 存款资产配置 & 每日收益记账 ==========
+    // 默认配置：2026-10-23 版方案（长钱 2000 万锁定 20-30 年 + 活钱 600 万随时可用）
+    function createDefaultDeposits() {
+      return [
+        { id: 'dep_1', name: '超长期特别国债（30年期）', bank: '财政部 · 工行/建行柜台', term: '30年', amount: 12000000, rate: 0.022 },
+        { id: 'dep_2', name: '超长期特别国债（20年期）', bank: '财政部 · 工行/建行柜台', term: '20年', amount: 5000000, rate: 0.022 },
+        { id: 'dep_3', name: '个人大额存单', bank: '工商银行', term: '5年', amount: 1500000, rate: 0.016 },
+        { id: 'dep_4', name: '个人大额存单', bank: '中国银行', term: '5年', amount: 1500000, rate: 0.016 },
+        { id: 'dep_5', name: '7天通知存款', bank: '工商银行', term: '活期', amount: 1000000, rate: 0.003 },
+        { id: 'dep_6', name: '可转让大额存单（3个月滚动）', bank: '中国银行', term: '3个月', amount: 5000000, rate: 0.009 },
+        { id: 'dep_7', name: '活期 / 现金（随时可用）', bank: '活期账户', term: '活期', amount: 850000, rate: 0.003 }
+      ];
+    }
+
+    let depositLedgerAll = false;
+
+    function getDepositStats() {
+      const fin = data.modules.finance;
+      const deposits = Array.isArray(fin.deposits) ? fin.deposits : [];
+      const principal = deposits.reduce((s, d) => s + (Number(d.amount) || 0), 0);
+      const annual = deposits.reduce((s, d) => s + (Number(d.amount) || 0) * (Number(d.rate) || 0), 0);
+      const daily = annual / 365;
+      const rate = principal > 0 ? annual / principal : 0;
+      const startStr = fin.depositStartDate || getTodayStr();
+      const start = new Date(startStr + 'T00:00:00');
+      const now = new Date();
+      const days = isNaN(start.getTime()) ? 0 : Math.max(0, Math.floor((now - start) / 86400000) + 1);
+      const cumulative = days * daily;
+      return { deposits, principal, annual, daily, rate, startStr, days, cumulative };
+    }
+
+    // 从计息起始日到今天的每日流水（第 N 天累计 = N × 每天收益）
+    function getDepositLedger(stats) {
+      const entries = [];
+      const start = new Date(stats.startStr + 'T00:00:00');
+      const now = new Date();
+      if (isNaN(start.getTime())) return entries;
+      let cum = 0;
+      const d = new Date(start);
+      let guard = 0;
+      while (d <= now && guard < 36600) {
+        cum += stats.daily;
+        entries.push({
+          date: d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'),
+          daily: stats.daily,
+          cum: cum
+        });
+        d.setDate(d.getDate() + 1);
+        guard++;
+      }
+      return entries;
+    }
+
+    function renderDepositSectionHtml() {
+      const stats = getDepositStats();
+      const entries = getDepositLedger(stats);
+      const todayStr = getTodayStr();
+      const showEntries = depositLedgerAll ? entries.slice().reverse() : entries.slice(-10).reverse();
+
+      const depositItems = stats.deposits.map(dep => {
+        const daily = (Number(dep.amount) || 0) * (Number(dep.rate) || 0) / 365;
+        return `
+          <div class="deposit-item">
+            <div class="deposit-item-main">
+              <div class="deposit-item-name">${escapeHtml(dep.name)}</div>
+              <div class="deposit-item-sub">${escapeHtml(dep.bank)} · ${escapeHtml(dep.term)} · 年利率 ${(dep.rate * 100).toFixed(2)}%</div>
+            </div>
+            <div class="deposit-item-right">
+              <div class="deposit-item-amount">${formatMoney(dep.amount)}</div>
+              <div class="deposit-item-daily">+${formatMoney(daily)}/天</div>
+            </div>
+            <div class="deposit-item-actions">
+              <button onclick="openDepositModal('${dep.id}')">编辑</button>
+              <button class="danger" onclick="deleteDeposit('${dep.id}')">删除</button>
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      const ledgerRows = showEntries.map(e => {
+        const isToday = e.date === todayStr;
+        return `
+          <div class="dep-ledger-row${isToday ? ' today' : ''}">
+            <span class="dep-ledger-date">${e.date}${isToday ? ' <b>今天</b>' : ''}</span>
+            <span class="dep-ledger-daily">+${formatMoney(e.daily)}</span>
+            <span class="dep-ledger-cum">${formatMoney(e.cum)}</span>
+          </div>
+        `;
+      }).join('');
+
+      return `
+        <div class="deposit-section">
+          <div class="deposit-head">
+            <span class="deposit-title">🏦 存款资产 <small style="color:var(--text2);font-weight:400">每天收益自动累计，像记账一样逐日相加</small></span>
+            <button class="deposit-add" onclick="openDepositModal()">＋ 添加</button>
+          </div>
+
+          <div class="deposit-grid">
+            <div class="deposit-card main">
+              <div class="deposit-card-label">累计收益（已计息 ${stats.days} 天）</div>
+              <div class="deposit-card-value">${formatMoney(stats.cumulative)}</div>
+              <div class="deposit-card-sub">每天 +${formatMoney(stats.daily)} · 明天预计 ${formatMoney(stats.cumulative + stats.daily)}</div>
+            </div>
+            <div class="deposit-card">
+              <div class="deposit-card-label">总本金</div>
+              <div class="deposit-card-value sm">${formatMoney(stats.principal)}</div>
+            </div>
+            <div class="deposit-card">
+              <div class="deposit-card-label">加权年利率</div>
+              <div class="deposit-card-value sm">${(stats.rate * 100).toFixed(2)}%</div>
+            </div>
+            <div class="deposit-card">
+              <div class="deposit-card-label">每年利息</div>
+              <div class="deposit-card-value sm">${formatMoney(stats.annual)}</div>
+            </div>
+            <div class="deposit-card">
+              <div class="deposit-card-label">每天收益</div>
+              <div class="deposit-card-value sm" style="color:#00e676">+${formatMoney(stats.daily)}</div>
+            </div>
+          </div>
+
+          <div class="deposit-list">
+            ${depositItems || '<div class="empty-state" style="padding:24px"><p style="font-size:13px">还没有存款资产，点右上角「＋ 添加」</p></div>'}
+          </div>
+
+          <div class="dep-ledger">
+            <div class="dep-ledger-head">
+              <span class="dep-ledger-title">📒 每日收益记账</span>
+              <button class="deposit-add" onclick="toggleDepositLedger()">${depositLedgerAll ? '收起' : '查看全部'}</button>
+            </div>
+            <div class="dep-ledger-cols">
+              <span>日期</span><span style="text-align:right">当日收益</span><span style="text-align:right">累计收益</span>
+            </div>
+            ${ledgerRows || '<div class="empty-state" style="padding:24px"><p style="font-size:13px">设置计息起始日后开始记账</p></div>'}
+          </div>
+
+          <div class="dep-start-row">
+            <span>计息起始日（改早可补录历史流水）</span>
+            <input type="date" value="${stats.startStr}" onchange="updateDepositStartDate(this.value)">
+          </div>
+        </div>
+      `;
+    }
+
+    function rerenderDepositSection() {
+      const sec = document.querySelector('.deposit-section');
+      if (sec) {
+        sec.outerHTML = renderDepositSectionHtml();
+        return;
+      }
+      renderModule('finance');
+    }
+
+    function toggleDepositLedger() {
+      depositLedgerAll = !depositLedgerAll;
+      rerenderDepositSection();
+    }
+
+    function updateDepositStartDate(value) {
+      if (!value) return;
+      data.modules.finance.depositStartDate = value;
+      saveData();
+      rerenderDepositSection();
+    }
+
+    function openDepositModal(id) {
+      const overlay = document.getElementById('depositOverlay');
+      document.getElementById('depId').value = id || '';
+      document.getElementById('depModalTitle').textContent = id ? '编辑存款' : '添加存款';
+      document.getElementById('depName').value = '';
+      document.getElementById('depBank').value = '';
+      document.getElementById('depAmountWan').value = '';
+      document.getElementById('depRatePct').value = '';
+      document.getElementById('depTerm').value = '';
+      if (id) {
+        const dep = (data.modules.finance.deposits || []).find(d => d.id === id);
+        if (dep) {
+          document.getElementById('depName').value = dep.name || '';
+          document.getElementById('depBank').value = dep.bank || '';
+          document.getElementById('depAmountWan').value = (dep.amount / 10000).toString();
+          document.getElementById('depRatePct').value = (dep.rate * 100).toString();
+          document.getElementById('depTerm').value = dep.term || '';
+        }
+      }
+      overlay.classList.add('show');
+    }
+
+    function closeDepositModal(e) {
+      if (e && e.target !== document.getElementById('depositOverlay')) return;
+      document.getElementById('depositOverlay').classList.remove('show');
+    }
+
+    function saveDeposit() {
+      const id = document.getElementById('depId').value;
+      const name = sanitizeText(document.getElementById('depName').value.trim(), 50);
+      const bank = sanitizeText(document.getElementById('depBank').value.trim(), 50);
+      const term = sanitizeText(document.getElementById('depTerm').value.trim(), 20);
+      const amountWan = parseFloat(document.getElementById('depAmountWan').value);
+      const ratePct = parseFloat(document.getElementById('depRatePct').value);
+      if (!name) { alert('请输入产品名称'); return; }
+      if (isNaN(amountWan) || amountWan <= 0) { alert('请输入有效的金额（万元）'); return; }
+      if (isNaN(ratePct) || ratePct < 0 || ratePct > 15) { alert('请输入有效的年利率（0-15%）'); return; }
+
+      const deposits = data.modules.finance.deposits || [];
+      const payload = {
+        name: name,
+        bank: bank || '未填写',
+        term: term || '—',
+        amount: Math.round(amountWan * 10000 * 100) / 100,
+        rate: ratePct / 100
+      };
+      if (id) {
+        const idx = deposits.findIndex(d => d.id === id);
+        if (idx >= 0) deposits[idx] = { ...deposits[idx], ...payload };
+      } else {
+        payload.id = 'dep_' + Date.now();
+        deposits.push(payload);
+      }
+      data.modules.finance.deposits = deposits;
+      saveData();
+      closeDepositModal();
+      rerenderDepositSection();
+    }
+
+    function deleteDeposit(id) {
+      if (!confirm('确定删除这笔存款？每天收益将重新计算。')) return;
+      const fin = data.modules.finance;
+      fin.deposits = (fin.deposits || []).filter(d => d.id !== id);
+      saveData();
+      rerenderDepositSection();
+    }
+
     function renderFinanceModule(container) {
       const fin = data.modules.finance;
       const stats = getFinanceStats();
       const cfg = MODULE_CONFIG.finance;
 
-      const txHtml = renderTxListHtml(stats);
       const todayTxs = (stats.txs || []).filter(t => t.date === today);
       const todayExpense = todayTxs.filter(t => t.type === 'expense').reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
       const todayIncome = todayTxs.filter(t => t.type === 'income').reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
@@ -2014,17 +2536,22 @@
         <!-- 财务总览卡片 -->
         <div class="finance-overview">
           <div class="finance-card main-card">
-            <div class="finance-card-label">💰 当前存款</div>
+            <div class="finance-card-label">💰 总存款（总余额）</div>
             <div class="finance-card-value" id="currentAmountDisplay">${formatMoney(stats.current)}</div>
-            <div class="finance-card-sub">
-              <span>目标 ${formatMoney(stats.target)}</span>
-              <span style="color:${stats.remaining > 0 ? '#ff9f43' : '#00e676'}">${stats.remaining > 0 ? '还差 ' + formatMoney(stats.remaining) : '已达成 🎉'}</span>
+            <div class="finance-card-sub" id="financeBalanceBreakdown">
+              <span>本金 ${formatMoney(stats.principal)}</span>
+              <span>利息 +${formatMoney(stats.interest)}</span>
+              <span>收支 ${stats.txNet >= 0 ? '+' : '−'}${formatMoney(Math.abs(stats.txNet))}</span>
             </div>
             <div class="finance-progress-wrap">
               <div class="finance-progress-bar">
                 <div class="finance-progress-fill" style="width:${stats.pct}%"></div>
               </div>
               <div class="finance-progress-text">${stats.pct}%</div>
+            </div>
+            <div class="finance-card-sub" id="financeTargetSub">
+              <span>${stats.target > 0 ? '目标 ' + formatMoney(stats.target) : '未设置目标（点下方「设目标」）'}</span>
+              <span style="color:${stats.remaining > 0 ? '#ff9f43' : '#00e676'}">${stats.target <= 0 ? '' : (stats.remaining > 0 ? '还差 ' + formatMoney(stats.remaining) : '已达成 🎉')}</span>
             </div>
           </div>
           <div class="finance-card sub-card today-card">
@@ -2036,6 +2563,18 @@
             </div>
           </div>
         </div>
+
+        <!-- 本月支出预算 -->
+        <div id="financeBudgetWrap">${renderBudgetCardHtml(stats)}</div>
+
+        <!-- 存款资产与每日收益记账 -->
+        ${renderDepositSectionHtml()}
+
+        <!-- 本月支出分类 -->
+        <div id="financeCategoryWrap">${renderCategorySectionHtml(stats)}</div>
+
+        <!-- 近 6 月收支趋势 -->
+        <div id="financeTrendWrap">${renderFinanceTrendHtml()}</div>
 
         <!-- 快捷操作 -->
         <div class="finance-actions">
@@ -2058,14 +2597,8 @@
         </div>
 
         <!-- 交易记录 -->
-        <div class="tx-section">
-          <div class="tx-section-header">
-            <span class="tx-section-title">📝 最近记录</span>
-            <span class="tx-section-count">共 ${stats.txs.length} 笔</span>
-          </div>
-          <div class="tx-list">
-            ${txHtml}
-          </div>
+        <div class="tx-section" id="txSection">
+          ${renderTxSectionInnerHtml(stats)}
         </div>
       `;
     }
@@ -2102,7 +2635,16 @@
 
       const msg = info.join('\n');
       console.log(msg);
-      alert(msg);
+      // 以前这里只 alert 一堆文本，从不给 diagOverlay 加 show，
+      // 于是弹窗里那个「⚠️ 重置所有数据」按钮根本没有入口。
+      const content = document.getElementById('diagContent');
+      const overlay = document.getElementById('diagOverlay');
+      if (content && overlay) {
+        content.textContent = msg;
+        overlay.classList.add('show');
+      } else {
+        alert(msg);
+      }
     }
 
     const BACKUP_KEY = LS_KEY + '_backups';
@@ -2421,26 +2963,62 @@
       editState = { kind: 'habit', moduleId: moduleId, id: id };
       document.getElementById('editModalTitle').textContent = '编辑目标';
       let extra = '';
-      if (h.type === 'cycle') {
+      editCycleDraft = null;
+      if (h.type === 'cycle' || h.type === 'period') {
+        // 现有周期项目和"新增"用同一套表单：可选类型（间隔/轮转），切换时字段跟着换，
+        // 并且允许把已有项目从「轮转」改成「间隔」（或反过来）。
+        editCycleDraft = {
+          type: h.type,
+          cycleLength: h.cycleLength || 4,
+          cycleStates: Array.isArray(h.cycleStates) && h.cycleStates.length ? h.cycleStates.slice() : ['休息', '白班', '夜班', '下夜班'],
+          cycleStart: h.cycleStart || getTodayStr(),
+          period: h.period || 5,
+          baseDate: h.baseDate || getTodayStr()
+        };
         extra = `
-          <div class="fund-form-row"><label>周期天数</label><input type="number" class="fund-form-input" id="editCycleLength" min="1" value="${h.cycleLength}"></div>
-          <div class="fund-form-row"><label>状态列表（用逗号分隔）</label><input type="text" class="fund-form-input" id="editCycleStates" value="${escapeHtml((h.cycleStates || []).join(','))}"></div>
-          <div class="fund-form-row"><label>周期开始日期</label><input type="date" class="fund-form-input" id="editCycleStart" value="${h.cycleStart || ''}"></div>
-        `;
-      } else if (h.type === 'period') {
-        extra = `
-          <div class="fund-form-row"><label>间隔天数</label><input type="number" class="fund-form-input" id="editPeriod" min="1" value="${h.period}"></div>
-          <div class="fund-form-row"><label>基准日期</label><input type="date" class="fund-form-input" id="editBaseDate" value="${h.baseDate || ''}"></div>
+          <div class="fund-form-row"><label>类型</label>
+            <select class="fund-form-input" id="editCycleType" onchange="renderEditCycleFields()">
+              <option value="period" ${h.type === 'period' ? 'selected' : ''}>间隔打卡（每 N 天一次）</option>
+              <option value="cycle" ${h.type === 'cycle' ? 'selected' : ''}>轮转状态（多个状态按天循环）</option>
+            </select>
+          </div>
+          <div id="editCycleFields"></div>
         `;
       }
+      const currentRemark = h.remark !== undefined ? h.remark : (DAILY_HABIT_REMARKS[h.name] || '');
       document.getElementById('editFormFields').innerHTML = `
         <div class="fund-form-row"><label>名称</label><input type="text" class="fund-form-input" id="editName" maxlength="20" value="${escapeHtml(h.name)}"></div>
         <div class="fund-form-row"><label>图标</label><div class="icon-picker" id="editIconPicker"></div></div>
+        <div class="fund-form-row"><label>备注（显示在卡片名称下面，留空则不显示）</label>
+          <input type="text" class="fund-form-input" id="editRemark" maxlength="80" placeholder="例如：早上 7 点起床，晚上 10 点半睡觉" value="${escapeHtml(currentRemark)}">
+        </div>
         ${extra}
       `;
+      if (editCycleDraft) renderEditCycleFields();
       editSelectedIcon = h.icon || '🔥';
       renderIconPicker('editIconPicker', editSelectedIcon, 'editSelectedIcon');
       document.getElementById('editOverlay').classList.add('show');
+    }
+
+    // 编辑时的周期字段（与新增弹窗同款，按类型切换）
+    let editCycleDraft = null;
+
+    function renderEditCycleFields() {
+      const sel = document.getElementById('editCycleType');
+      const box = document.getElementById('editCycleFields');
+      if (!sel || !box || !editCycleDraft) return;
+      if (sel.value === 'cycle') {
+        box.innerHTML = `
+          <div class="fund-form-row"><label>周期天数</label><input type="number" class="fund-form-input" id="editCycleLength" min="1" max="60" value="${editCycleDraft.cycleLength}"></div>
+          <div class="fund-form-row"><label>状态列表（逗号分隔，数量要等于周期天数）</label><input type="text" class="fund-form-input" id="editCycleStates" value="${escapeHtml(editCycleDraft.cycleStates.join(','))}"></div>
+          <div class="fund-form-row"><label>起始日期</label><input type="date" class="fund-form-input" id="editCycleStart" value="${editCycleDraft.cycleStart}"></div>
+        `;
+      } else {
+        box.innerHTML = `
+          <div class="fund-form-row"><label>间隔天数</label><input type="number" class="fund-form-input" id="editPeriod" min="1" max="365" value="${editCycleDraft.period}"></div>
+          <div class="fund-form-row"><label>基准日期（从这天算起，每 N 天一次）</label><input type="date" class="fund-form-input" id="editBaseDate" value="${editCycleDraft.baseDate}"></div>
+        `;
+      }
     }
 
     function openManifestEdit(goalId) {
@@ -2505,21 +3083,36 @@
         if (!name) { alert('名称不能为空'); return; }
         h.name = name;
         h.icon = editSelectedIcon || h.icon;
-        if (h.type === 'cycle') {
-          const cycleLength = parseInt(document.getElementById('editCycleLength').value, 10);
-          const states = document.getElementById('editCycleStates').value.split(/[,，]/).map(s => s.trim()).filter(Boolean);
-          const start = document.getElementById('editCycleStart').value;
-          if (!cycleLength || cycleLength < 1) { alert('周期天数不正确'); return; }
-          if (!states.length) { alert('状态列表不能为空'); return; }
-          h.cycleLength = cycleLength;
-          h.cycleStates = states;
-          if (start) h.cycleStart = start;
-        } else if (h.type === 'period') {
-          const period = parseInt(document.getElementById('editPeriod').value, 10);
-          const baseDate = document.getElementById('editBaseDate').value;
-          if (!period || period < 1) { alert('间隔天数不正确'); return; }
-          h.period = period;
-          if (baseDate) h.baseDate = baseDate;
+        // 备注：留空就是"不要备注"，不再回退成默认文案
+        const remarkEl = document.getElementById('editRemark');
+        if (remarkEl) h.remark = remarkEl.value.trim().slice(0, 80);
+        // 周期类项目：类型可在「间隔」和「轮转」之间切换，切换后字段跟着变
+        const typeSel = document.getElementById('editCycleType');
+        if (typeSel) {
+          if (typeSel.value === 'cycle') {
+            const cycleLength = parseInt(document.getElementById('editCycleLength').value, 10);
+            const states = document.getElementById('editCycleStates').value.split(/[,，、\s]+/).map(s => s.trim()).filter(Boolean);
+            const start = document.getElementById('editCycleStart').value;
+            if (!cycleLength || cycleLength < 1) { alert('周期天数不正确'); return; }
+            if (states.length !== cycleLength) {
+              alert('状态数量（' + states.length + '）要和周期天数（' + cycleLength + '）一致');
+              return;
+            }
+            h.type = 'cycle';
+            h.cycleLength = cycleLength;
+            h.cycleStates = states;
+            h.cycleStart = start || h.cycleStart || getTodayStr();
+            delete h.period; delete h.baseDate; delete h.notes;
+          } else {
+            const period = parseInt(document.getElementById('editPeriod').value, 10);
+            const baseDate = document.getElementById('editBaseDate').value;
+            if (!period || period < 1) { alert('间隔天数不正确'); return; }
+            h.type = 'period';
+            h.period = period;
+            h.baseDate = baseDate || h.baseDate || getTodayStr();
+            delete h.cycleLength; delete h.cycleStates; delete h.cycleStart;
+            if (!h.notes) h.notes = {};
+          }
         }
         saveData();
         renderModule(activeModule);
@@ -2945,12 +3538,20 @@
 
     function forceRefresh() {
       if (confirm('确定要刷新页面吗？\n\n这会保留你的打卡数据和离线缓存，只更新页面代码。')) {
-        if ('serviceWorker' in navigator) {
-          navigator.serviceWorker.getRegistrations().then(regs => {
-            regs.forEach(r => r.update());
-          });
-        }
-        location.reload(true);
+        if (!('serviceWorker' in navigator)) { location.reload(); return; }
+        // 以前只是 update() 之后 reload，等待中的新 worker 并没有被激活，
+        // 结果"刷新"了还是旧版本。这里显式把 waiting 的 worker 顶上去。
+        navigator.serviceWorker.getRegistrations().then(async regs => {
+          let hasWaiting = false;
+          for (const reg of regs) {
+            try { await reg.update(); } catch (e) {}
+            if (reg.waiting) {
+              hasWaiting = true;
+              try { reg.waiting.postMessage({ action: 'skipWaiting' }); } catch (e) {}
+            }
+          }
+          setTimeout(() => location.reload(), hasWaiting ? 1200 : 0);
+        }).catch(() => location.reload());
       }
     }
 
@@ -5575,8 +6176,15 @@
         return;
       }
 
-      const cats = ['全部'].concat(Array.from(new Set((qaData.questions || []).map(q => q.category).filter(Boolean))));
-      const filtered = (qaData.questions || []).filter(q => qaFilter === '全部' || q.category === qaFilter);
+      // 新条目是追加在 questions.json 末尾的，渲染时按日期倒序（同一天按 id 倒序），
+      // 让最新的问题排在最上面；不改文件里的顺序，避免和 git diff 互相打架。
+      const allQuestions = (qaData.questions || []).slice().sort((a, b) => {
+        const byDate = String(b.date || '').localeCompare(String(a.date || ''));
+        if (byDate !== 0) return byDate;
+        return (Number(b.id) || 0) - (Number(a.id) || 0);
+      });
+      const cats = ['全部'].concat(Array.from(new Set(allQuestions.map(q => q.category).filter(Boolean))));
+      const filtered = allQuestions.filter(q => qaFilter === '全部' || q.category === qaFilter);
       const cardsHtml = filtered.map(q => {
         const open = qaExpanded.has(q.id);
         const answerHtml = (q.answer || []).map(p => '<p>' + escapeHtml(p) + '</p>').join('');
@@ -5748,15 +6356,24 @@
       const isFuel = h.name === '加油';
       const fuelMeta = isFuel ? renderFuelMetaHtml(h) : '';
       const makeupBtn = isFuel ? '' : `<button class="makeup-btn" onclick="openMakeupModal('${moduleId}', ${h.id})" title="补卡">↩</button>`;
-      const remark = h.remark || DAILY_HABIT_REMARKS[h.name] || '';
+      // 有 remark 字段就用它（哪怕是空字符串，表示"用户清空了备注"）；没有才回退默认文案
+      const remark = h.remark !== undefined ? h.remark : (DAILY_HABIT_REMARKS[h.name] || '');
+      // 手机上原来一行塞了 图标+文字+打卡+补卡+编辑+删除，文字列被挤成 68px，
+      // 名称/奖杯/天数/备注只能各占一行，整张卡变成竖条。这里把次要操作收进 meta 行右侧。
       return `
         <div class="habit-card ${isDone ? 'done' : ''}" data-module="${moduleId}" data-id="${h.id}">
           <div class="icon">${h.icon}</div>
           <div class="habit-info" onclick="showCalendar('${moduleId}', ${h.id})" style="cursor:pointer">
-            <div class="name">${escapeHtml(h.name)} <span class="achievement-badges" data-habit="${h.id}">${renderHabitAchievementBadgesHtml(h)}</span></div>
+            <div class="name">${escapeHtml(h.name)}</div>
+            <div class="achievement-badges" data-habit="${h.id}">${renderHabitAchievementBadgesHtml(h)}</div>
             <div class="meta">
               <span>${h.records.length} 天已坚持</span>
               ${streak > 0 ? '<span>·</span><span class="streak">' + streak + ' 天</span>' : ''}
+              <span class="habit-actions" onclick="event.stopPropagation()">
+                ${makeupBtn}
+                <button class="edit-btn" onclick="openHabitEdit('${moduleId}', ${h.id})" title="编辑">✏️</button>
+                <button class="del-btn" onclick="deleteHabit('${moduleId}', ${h.id})" title="删除">×</button>
+              </span>
             </div>
             ${remark ? '<div class="remark">' + escapeHtml(remark) + '</div>' : ''}
             ${fuelMeta}
@@ -5764,9 +6381,6 @@
           <button class="check-btn ${isDone ? 'done' : ''}" data-module="${moduleId}" data-id="${h.id}" onclick="toggleCheck('${moduleId}', ${h.id})" title="${isFuel ? '记录加油' : '点击打卡'}">
             ${isDone ? '✓' : ''}
           </button>
-          ${makeupBtn}
-          <button class="edit-btn" onclick="openHabitEdit('${moduleId}', ${h.id})" title="编辑">✏️</button>
-          <button class="del-btn" onclick="deleteHabit('${moduleId}', ${h.id})" title="删除">×</button>
         </div>
       `;
     }
@@ -5796,11 +6410,16 @@
               ${escapeHtml(h.name)}
               <span class="cycle-badge ${stateClass}">今日${escapeHtml(state)}</span>
             </div>
-            <div class="meta">${previews.join(' · ')}</div>
+            <div class="meta">
+              <span class="cycle-previews">${previews.join(' · ')}</span>
+              <span class="habit-actions" onclick="event.stopPropagation()">
+                <button class="edit-btn" onclick="openHabitEdit('${moduleId}', ${h.id})" title="编辑">✏️</button>
+                <button class="del-btn" onclick="deleteHabit('${moduleId}', ${h.id})" title="删除">×</button>
+              </span>
+            </div>
+            ${h.remark ? '<div class="remark">' + escapeHtml(h.remark) + '</div>' : ''}
           </div>
           ${checkBtn}
-          <button class="edit-btn" onclick="openHabitEdit('${moduleId}', ${h.id})" title="编辑">✏️</button>
-          <button class="del-btn" onclick="deleteHabit('${moduleId}', ${h.id})" title="删除">×</button>
         </div>
       `;
     }
@@ -5831,12 +6450,15 @@
             <div class="meta">
               <span>${h.records.length} 次已记录</span>
               ${!isDue ? '<span>·</span><span>下次 ' + nextStr + '（还有' + daysLeft + '天）</span>' : ''}
+              <span class="habit-actions" onclick="event.stopPropagation()">
+                <button class="edit-btn" onclick="openHabitEdit('${moduleId}', ${h.id})" title="编辑">✏️</button>
+                <button class="del-btn" onclick="deleteHabit('${moduleId}', ${h.id})" title="删除">×</button>
+              </span>
             </div>
+            ${h.remark ? '<div class="remark">' + escapeHtml(h.remark) + '</div>' : ''}
             ${noteHtml}
           </div>
           ${btnHtml}
-          <button class="edit-btn" onclick="openHabitEdit('${moduleId}', ${h.id})" title="编辑">✏️</button>
-          <button class="del-btn" onclick="deleteHabit('${moduleId}', ${h.id})" title="删除">×</button>
         </div>
       `;
     }
@@ -6177,6 +6799,50 @@
       return '';
     }
 
+    // ========== 主页今日周期提醒 ==========
+    // 扫描所有模块的周期任务：cycle 类型今天处于"可打卡状态"（如喂食）、period 类型今天到期的，
+    // 汇总到主页工作台显示，点击可跳转到对应模块。
+    function getTodayCycleReminders() {
+      const list = [];
+      Object.keys(data.modules).forEach(moduleId => {
+        const mod = data.modules[moduleId];
+        if (!mod || !Array.isArray(mod.habits)) return;
+        mod.habits.forEach(h => {
+          if (h.type === 'cycle') {
+            const state = getCycleState(h, today);
+            if (isCycleCheckable(h, state)) {
+              list.push({ moduleId, icon: h.icon, name: h.name, label: state, done: h.records.includes(today) });
+            }
+          } else if (h.type === 'period') {
+            if (isPeriodDay(h, today)) {
+              list.push({ moduleId, icon: h.icon, name: h.name, label: '今天', done: h.records.includes(today) });
+            }
+          }
+        });
+      });
+      return list;
+    }
+
+    function renderCycleReminderHtml() {
+      const items = getTodayCycleReminders();
+      if (!items.length) return '';
+      const allDone = items.every(i => i.done);
+      const chips = items.map(i => {
+        const cfg = MODULE_CONFIG[i.moduleId] || {};
+        return `<button class="cr-chip ${i.done ? 'done' : ''}" onclick="switchModule('${i.moduleId}')">
+          <span class="cr-icon">${i.icon}</span>
+          <span class="cr-name">${escapeHtml(i.name)}</span>
+          <span class="cr-label">${escapeHtml(i.label)}</span>
+          <span class="cr-mark">${i.done ? '✓' : ''}</span>
+        </button>`;
+      }).join('');
+      return `
+        <div class="cycle-reminder ${allDone ? 'all-done' : ''}">
+          <div class="cr-head">${allDone ? '✅ 今日周期提醒（全部完成）' : '⏰ 今日周期提醒'}</div>
+          <div class="cr-chips">${chips}</div>
+        </div>`;
+    }
+
     function renderWorkbenchHtml() {
       const s = getCompletionForDate(today);
       const score = getGrowthScore(today);
@@ -6196,6 +6862,7 @@
             </div>
           </div>
           ${renderTimeCardHtml()}
+          ${renderCycleReminderHtml()}
         </div>
       `;
     }
@@ -6573,10 +7240,25 @@
       }
     }
 
+    // 光标还在输入框里、且已经写了东西时，Esc 先问一句再关
+    function overlayHasUnsavedDraft(overlayId) {
+      const ae = document.activeElement;
+      if (!ae) return false;
+      const overlay = document.getElementById(overlayId);
+      if (!overlay || !overlay.contains(ae)) return false;
+      const tag = (ae.tagName || '').toUpperCase();
+      if (tag !== 'INPUT' && tag !== 'TEXTAREA') return false;
+      return String(ae.value || '').trim().length > 0;
+    }
+
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
+        // 中文输入法按 Esc 取消候选词时也会触发 keydown（isComposing / keyCode 229），
+        // 以前这里直接关弹窗，写了一半的内容全丢。
+        if (e.isComposing || e.keyCode === 229) return;
         const visible = getVisibleOverlay();
         if (visible) {
+          if (overlayHasUnsavedDraft(visible.id) && !confirm('这个窗口里还有没保存的内容，确定关闭吗？')) return;
           e.preventDefault();
           closeOverlayById(visible.id);
         }
@@ -6586,8 +7268,11 @@
         e.preventDefault();
         unlockApp();
       }
-      // 快速导航：Ctrl/Cmd + 数字键切换模块
+      // 快速导航：Ctrl/Cmd + 数字键切换模块（弹窗开着或在输入框里时不抢键）
       if ((e.ctrlKey || e.metaKey) && e.key >= '1' && e.key <= '9') {
+        const ae = document.activeElement;
+        const typing = ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.isContentEditable);
+        if (typing || getVisibleOverlay()) return;
         e.preventDefault();
         const idx = parseInt(e.key, 10) - 1;
         const keys = Object.keys(MODULE_ORDER);

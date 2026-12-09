@@ -128,7 +128,7 @@
   </nav>
 
   <div class="overlay" id="navMoreOverlay" onclick="closeNavMore(event)">
-    <div class="modal nav-more-modal" role="dialog" aria-modal="true"onclick="event.stopPropagation()">
+    <div class="modal nav-more-modal" role="dialog" aria-modal="true" onclick="event.stopPropagation()">
       <div class="modal-header">
         <h3>全部模块</h3>
         <button class="close" aria-label="关闭" onclick="closeNavMore()">&times;</button>
@@ -138,14 +138,14 @@
   </div>
 
   <div class="overlay" id="headerMenuOverlay" onclick="closeHeaderMenu(event)">
-    <div class="modal header-menu-modal" role="dialog" aria-modal="true"onclick="event.stopPropagation()">
+    <div class="modal header-menu-modal" role="dialog" aria-modal="true" onclick="event.stopPropagation()">
       <div class="modal-header">
         <h3>工具菜单</h3>
         <button class="close" aria-label="关闭" onclick="closeHeaderMenu()">&times;</button>
       </div>
       <div class="header-menu-grid">
         <button class="header-menu-item" onclick="closeHeaderMenu(); forceRefresh()"><span class="header-menu-icon">🔄</span><span>刷新</span></button>
-        <button class="header-menu-item" onclick="closeHeaderMenu(); toggleBgMotion()"><span class="header-menu-icon">🌌</span><span>背景动态</span></button>
+        <button class="header-menu-item" onclick="closeHeaderMenu(); toggleBgMotion()"><span class="header-menu-icon">🌌</span><span id="bgMotionLabel">背景动态</span></button>
         <button class="header-menu-item" onclick="closeHeaderMenu(); openPersonalizeModal()"><span class="header-menu-icon">🎨</span><span>个性化</span></button>
         <button class="header-menu-item" onclick="closeHeaderMenu(); openBackupModal()"><span class="header-menu-icon">💾</span><span>备份</span></button>
         <button class="header-menu-item" onclick="closeHeaderMenu(); openStatsModal()"><span class="header-menu-icon">📊</span><span>统计</span></button>
@@ -160,7 +160,7 @@
   </div>
 
   <div class="overlay" id="overlay" onclick="closeModal(event)">
-    <div class="modal" role="dialog" aria-modal="true"onclick="event.stopPropagation()">
+    <div class="modal" role="dialog" aria-modal="true" onclick="event.stopPropagation()">
       <div class="modal-header">
         <h3 id="modalTitle">打卡记录</h3>
         <button class="close" aria-label="关闭" onclick="closeModal()">&times;</button>
@@ -170,7 +170,7 @@
   </div>
 
   <div class="overlay" id="noteOverlay" onclick="closeNoteModal(event)">
-    <div class="modal wide" role="dialog" aria-modal="true"onclick="event.stopPropagation()">
+    <div class="modal wide" role="dialog" aria-modal="true" onclick="event.stopPropagation()">
       <div class="modal-header">
         <h3 id="noteModalTitle">记录数据</h3>
         <button class="close" aria-label="关闭" onclick="closeNoteModal()">&times;</button>
@@ -185,7 +185,7 @@
   </div>
 
   <div class="overlay" id="fuelOverlay" onclick="closeFuelModal(event)">
-    <div class="modal wide" role="dialog" aria-modal="true"onclick="event.stopPropagation()">
+    <div class="modal wide" role="dialog" aria-modal="true" onclick="event.stopPropagation()">
       <div class="modal-header">
         <h3>⛽ 加油记录</h3>
         <button class="close" aria-label="关闭" onclick="closeFuelModal()">&times;</button>
@@ -219,7 +219,7 @@
   </div>
 
   <div class="overlay" id="makeupOverlay" onclick="closeMakeupModal(event)">
-    <div class="modal" role="dialog" aria-modal="true"onclick="event.stopPropagation()">
+    <div class="modal" role="dialog" aria-modal="true" onclick="event.stopPropagation()">
       <div class="modal-header">
         <h3>↩ 补卡</h3>
         <button class="close" aria-label="关闭" onclick="closeMakeupModal()">&times;</button>
@@ -243,7 +243,7 @@
 
   <!-- 目标设置弹窗 -->
   <div class="overlay" id="targetOverlay" onclick="closeTargetModal(event)">
-    <div class="modal" role="dialog" aria-modal="true"onclick="event.stopPropagation()">
+    <div class="modal" role="dialog" aria-modal="true" onclick="event.stopPropagation()">
       <div class="modal-header">
         <h3>🎯 目标与预算</h3>
         <button class="close" aria-label="关闭" onclick="closeTargetModal()">&times;</button>
@@ -260,9 +260,35 @@
     </div>
   </div>
 
+  <!-- 周期项目添加弹窗（间隔天数 / 基准日期 / 轮转周期） -->
+  <div class="overlay" id="cycleAddOverlay" onclick="closeCycleAddModal(event)">
+    <div class="modal" role="dialog" aria-modal="true" onclick="event.stopPropagation()">
+      <div class="modal-header">
+        <h3>➕ 新增周期项目</h3>
+        <button class="close" aria-label="关闭" onclick="closeCycleAddModal()">&times;</button>
+      </div>
+      <div class="fund-form-row">
+        <label>名称</label>
+        <input type="text" class="fund-form-input" id="cycleAddName" maxlength="20" placeholder="如：浇花、喂鱼、上班">
+      </div>
+      <div class="fund-form-row">
+        <label>类型</label>
+        <select class="fund-form-input" id="cycleAddType" onchange="renderCycleAddFields()">
+          <option value="period">间隔打卡（每 N 天一次）</option>
+          <option value="cycle">轮转状态（多个状态按天循环）</option>
+        </select>
+      </div>
+      <div id="cycleAddFields"></div>
+      <div class="modal-actions">
+        <button class="btn-secondary" onclick="closeCycleAddModal()">取消</button>
+        <button class="btn-primary" onclick="saveCycleAdd()">保存</button>
+      </div>
+    </div>
+  </div>
+
   <!-- 显化记录添加弹窗 -->
   <div class="overlay" id="manifestRecordOverlay" onclick="closeManifestRecordModal(event)">
-    <div class="modal wide" role="dialog" aria-modal="true"onclick="event.stopPropagation()">
+    <div class="modal wide" role="dialog" aria-modal="true" onclick="event.stopPropagation()">
       <div class="modal-header">
         <h3>✨ 添加显化记录</h3>
         <button class="close" aria-label="关闭" onclick="closeManifestRecordModal()">&times;</button>
@@ -292,7 +318,7 @@
 
   <!-- 诊断弹窗 -->
   <div class="overlay" id="diagOverlay" onclick="if(event.target===this)this.classList.remove('show')">
-    <div class="modal wide" role="dialog" aria-modal="true"onclick="event.stopPropagation()">
+    <div class="modal wide" role="dialog" aria-modal="true" onclick="event.stopPropagation()">
       <div class="modal-header">
         <h3>🔍 数据诊断</h3>
         <button class="close" aria-label="关闭" onclick="document.getElementById('diagOverlay').classList.remove('show')">&times;</button>
@@ -307,7 +333,7 @@
 
   <!-- 备份与恢复弹窗 -->
   <div class="overlay" id="backupOverlay" onclick="closeBackupModal(event)">
-    <div class="modal wide" role="dialog" aria-modal="true"onclick="event.stopPropagation()">
+    <div class="modal wide" role="dialog" aria-modal="true" onclick="event.stopPropagation()">
       <div class="modal-header">
         <h3>💾 备份与恢复</h3>
         <button class="close" aria-label="关闭" onclick="closeBackupModal()">&times;</button>
@@ -344,7 +370,7 @@
 
   <!-- 通用编辑弹窗 -->
   <div class="overlay" id="editOverlay" onclick="closeEditModal(event)">
-    <div class="modal wide" role="dialog" aria-modal="true"onclick="event.stopPropagation()">
+    <div class="modal wide" role="dialog" aria-modal="true" onclick="event.stopPropagation()">
       <div class="modal-header">
         <h3 id="editModalTitle">编辑</h3>
         <button class="close" aria-label="关闭" onclick="closeEditModal()">&times;</button>
@@ -359,7 +385,7 @@
 
   <!-- 统计弹窗 -->
   <div class="overlay" id="statsOverlay" onclick="closeStatsModal(event)">
-    <div class="modal wide" role="dialog" aria-modal="true"onclick="event.stopPropagation()">
+    <div class="modal wide" role="dialog" aria-modal="true" onclick="event.stopPropagation()">
       <div class="modal-header">
         <h3>📊 打卡统计</h3>
         <button class="close" aria-label="关闭" onclick="closeStatsModal()">&times;</button>
@@ -398,7 +424,7 @@
 
   <!-- 每周复盘弹窗 -->
   <div class="overlay" id="weeklyOverlay" onclick="closeWeeklyReport(event)">
-    <div class="modal wide" role="dialog" aria-modal="true"onclick="event.stopPropagation()">
+    <div class="modal wide" role="dialog" aria-modal="true" onclick="event.stopPropagation()">
       <div class="modal-header">
         <h3>📅 每周复盘</h3>
         <button class="close" aria-label="关闭" onclick="closeWeeklyReport()">&times;</button>
@@ -412,7 +438,7 @@
 
   <!-- 个性化弹窗 -->
   <div class="overlay" id="personalizeOverlay" onclick="closePersonalizeModal(event)">
-    <div class="modal wide" role="dialog" aria-modal="true"onclick="event.stopPropagation()">
+    <div class="modal wide" role="dialog" aria-modal="true" onclick="event.stopPropagation()">
       <div class="modal-header">
         <h3>🎨 视觉与个性化</h3>
         <button class="close" aria-label="关闭" onclick="closePersonalizeModal()">&times;</button>
@@ -426,7 +452,7 @@
 
   <!-- 日历总览弹窗 -->
   <div class="overlay" id="calendarOverlay" onclick="closeCalendarOverviewModal(event)">
-    <div class="modal wide" role="dialog" aria-modal="true"onclick="event.stopPropagation()">
+    <div class="modal wide" role="dialog" aria-modal="true" onclick="event.stopPropagation()">
       <div class="modal-header">
         <h3>📅 日历总览</h3>
         <button class="close" aria-label="关闭" onclick="closeCalendarOverviewModal()">&times;</button>
@@ -450,7 +476,7 @@
 
   <!-- 每日提醒弹窗 -->
   <div class="overlay" id="reminderOverlay" onclick="closeReminderModal(event)">
-    <div class="modal" role="dialog" aria-modal="true"onclick="event.stopPropagation()">
+    <div class="modal" role="dialog" aria-modal="true" onclick="event.stopPropagation()">
       <div class="modal-header">
         <h3>🔔 每日提醒</h3>
         <button class="close" aria-label="关闭" onclick="closeReminderModal()">&times;</button>
@@ -490,7 +516,7 @@
   </div>
 
   <div class="overlay" id="pinOverlay" onclick="closePinModal(event)">
-    <div class="modal" role="dialog" aria-modal="true"onclick="event.stopPropagation()">
+    <div class="modal" role="dialog" aria-modal="true" onclick="event.stopPropagation()">
       <div class="modal-header">
         <h3>🔒 PIN 保护</h3>
         <button class="close" aria-label="关闭" onclick="closePinModal()">&times;</button>
@@ -516,7 +542,7 @@
 
   <!-- 成就弹窗 -->
   <div class="overlay" id="achievementsOverlay" onclick="closeAchievementsModal(event)">
-    <div class="modal wide" role="dialog" aria-modal="true"onclick="event.stopPropagation()">
+    <div class="modal wide" role="dialog" aria-modal="true" onclick="event.stopPropagation()">
       <div class="modal-header">
         <h3>🏆 打卡成就</h3>
         <button class="close" aria-label="关闭" onclick="closeAchievementsModal()">&times;</button>
@@ -530,7 +556,7 @@
 
   <!-- 交易记录弹窗 -->
   <div class="overlay" id="txOverlay" onclick="closeTxModal(event)">
-    <div class="modal" role="dialog" aria-modal="true"onclick="event.stopPropagation()">
+    <div class="modal" role="dialog" aria-modal="true" onclick="event.stopPropagation()">
       <div class="modal-header">
         <h3 id="txModalTitle">记录收支</h3>
         <button class="close" aria-label="关闭" onclick="closeTxModal()">&times;</button>
@@ -549,9 +575,34 @@
     </div>
   </div>
 
+  <!-- 存款资产弹窗 -->
+  <div class="overlay" id="depositOverlay" onclick="closeDepositModal(event)">
+    <div class="modal" role="dialog" aria-modal="true" onclick="event.stopPropagation()">
+      <div class="modal-header">
+        <h3 id="depModalTitle">添加存款</h3>
+        <button class="close" aria-label="关闭" onclick="closeDepositModal()">&times;</button>
+      </div>
+      <input type="hidden" id="depId">
+      <p style="font-size:13px;color:var(--text2);margin-bottom:8px">产品名称：</p>
+      <input type="text" class="note-input" id="depName" placeholder="如：超长期特别国债（30年期）" style="min-height:44px;margin-bottom:12px">
+      <p style="font-size:13px;color:var(--text2);margin-bottom:8px">银行 / 渠道：</p>
+      <input type="text" class="note-input" id="depBank" placeholder="如：工商银行" style="min-height:44px;margin-bottom:12px">
+      <p style="font-size:13px;color:var(--text2);margin-bottom:8px">金额（万元）：</p>
+      <input type="number" class="money-input" id="depAmountWan" placeholder="1200" min="0.01" step="0.01">
+      <p style="font-size:13px;color:var(--text2);margin-bottom:8px">年利率（%）：</p>
+      <input type="number" class="money-input" id="depRatePct" placeholder="2.20" min="0" max="15" step="0.01">
+      <p style="font-size:13px;color:var(--text2);margin-bottom:8px">期限：</p>
+      <input type="text" class="note-input" id="depTerm" placeholder="如：30年 / 5年 / 3个月 / 活期" style="min-height:44px;margin-bottom:16px">
+      <div class="modal-actions">
+        <button class="btn-secondary" onclick="closeDepositModal()">取消</button>
+        <button class="btn-primary" onclick="saveDeposit()">确认</button>
+      </div>
+    </div>
+  </div>
+
   <!-- 身体记录弹窗 -->
   <div class="overlay" id="bodyOverlay" onclick="closeBodyModal(event)">
-    <div class="modal" role="dialog" aria-modal="true"onclick="event.stopPropagation()">
+    <div class="modal" role="dialog" aria-modal="true" onclick="event.stopPropagation()">
       <div class="modal-header">
         <h3 id="bodyModalTitle">记录身体变化</h3>
         <button class="close" aria-label="关闭" onclick="closeBodyModal()">&times;</button>
@@ -640,7 +691,7 @@
 
   <!-- 购物清单弹窗 -->
   <div class="overlay" id="shoppingOverlay" onclick="closeShoppingModal(event)">
-    <div class="modal wide" role="dialog" aria-modal="true"onclick="event.stopPropagation()">
+    <div class="modal wide" role="dialog" aria-modal="true" onclick="event.stopPropagation()">
       <div class="modal-header">
         <h3 id="shoppingModalTitle">记录购物</h3>
         <button class="close" aria-label="关闭" onclick="closeShoppingModal()">&times;</button>
@@ -693,7 +744,7 @@
 
   <!-- 看书记录弹窗 -->
   <div class="overlay" id="readingOverlay" onclick="closeReadingModal(event)">
-    <div class="modal wide" role="dialog" aria-modal="true"onclick="event.stopPropagation()">
+    <div class="modal wide" role="dialog" aria-modal="true" onclick="event.stopPropagation()">
       <div class="modal-header">
         <h3 id="readingModalTitle">记录读书</h3>
         <button class="close" aria-label="关闭" onclick="closeReadingModal()">&times;</button>
@@ -747,6 +798,5 @@
   </div>
 
   <script src="main.js"></script>
-  <!-- deployed: v110 via GitHub MCP -->
 </body>
 </html>
